@@ -17,6 +17,7 @@ Internet ──443──► EC2 (Elastic IP) ─► Traefik (k3s, TLS via cert-m
 
 | Einstellung | Empfehlung |
 |---|---|
+| Namespaces | `otc`/`otc-staging` erhalten per cloud-init das Pod-Security-Label `restricted` |
 | Typ | EC2 `t4g.small` (ARM, 2 GiB) genügt; mit Puffer `t4g.medium`. Lightsail: Plan mit ≥ 2 GB RAM. Das Image ist für `linux/amd64` und `linux/arm64` gebaut. |
 | AMI | Ubuntu Server 24.04 LTS (offizielles Canonical-AMI) |
 | Speicher | gp3, 20 GiB, **verschlüsselt** |
@@ -78,9 +79,10 @@ helm upgrade --install otc deploy/helm/otc -n otc-staging \
    ```bash
    sudo kubectl apply -f deploy/aws/deployer-rbac.yaml
    ```
-2. Kubeconfig für diesen ServiceAccount erzeugen und **als GitHub-Environment-Secret** `KUBECONFIG_B64`
+2. Kurzlebiges Token erzeugen (`kubectl -n otc create token otc-deployer --duration=720h`, monatlich rotieren), daraus eine Kubeconfig für diesen ServiceAccount erzeugen und **als GitHub-Environment-Secret** `KUBECONFIG_B64`
    (Environments `staging` bzw. `production`) hinterlegen. Server-Adresse: Die API (6443) ist nicht öffentlich –
-   empfohlen ist ein selbst gehosteter Runner auf der Instanz oder ein Tunnel (z. B. Tailscale/WireGuard).
+   empfohlen ist ein Tunnel (z. B. Tailscale/WireGuard) oder ein selbst gehosteter Runner – auf der Instanz nur kurzlebig,
+   mit eigenem Label, ausschließlich für Deploy-Jobs mit Environment-Schutz, nie für `pull_request`-Workflows.
    Ohne solchen Zugang bleibt das Deployment manuell (Schritt 4).
 3. GitHub-Environment-Variablen: `PRODUCTION_URL`, `PRODUCTION_HOST`, `STAGING_URL`, `STAGING_HOST`, optional `K8S_NAMESPACE`.
 4. Environment `production` mit **Required Reviewers** schützen.

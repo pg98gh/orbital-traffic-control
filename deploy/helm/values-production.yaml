@@ -20,8 +20,8 @@ ingress:
   certManagerClusterIssuer: letsencrypt-prod
   traefikRateLimit:
     enabled: true
-    average: 20
-    burst: 60
+    average: 100
+    burst: 300
 
 ingest:
   schedule: '17 */2 * * *'

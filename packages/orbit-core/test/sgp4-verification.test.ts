@@ -62,7 +62,8 @@ const cases = parse();
 
 describe('SGP4-Verifikationsvektoren (Vallado 2006)', () => {
   it('enthält alle Fälle', () => {
-    expect(cases.length).toBeGreaterThanOrEqual(30);
+    expect(cases.length).toBe(33); // 32 Fälle + Fehlerfall 33334
+    expect(cases.every((c) => c.rows.length > 0)).toBe(true);
   });
 
   /**

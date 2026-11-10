@@ -47,6 +47,11 @@ export interface FetchOptions {
   backoffMs?: number;
 }
 
+function isTimeout(err: unknown): boolean {
+  const name = (err as { name?: string } | null)?.name;
+  return name === 'TimeoutError' || name === 'AbortError';
+}
+
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 async function readLimited(res: Response, maxBytes: number, group: string): Promise<string> {
@@ -93,7 +98,8 @@ export async function fetchGroup(group: string, opts: FetchOptions): Promise<str
       });
     } catch (err) {
       lastErr = err;
-      continue; // Netzwerkfehler/Timeout → Retry
+      if (isTimeout(err)) continue; // nur Timeout → Retry (DATA_SOURCES.md)
+      throw new SourceNetworkError(group, attempt + 1, err);
     }
     if (res.status !== 200) {
       await res.body?.cancel().catch(() => undefined);
@@ -103,7 +109,9 @@ export async function fetchGroup(group: string, opts: FetchOptions): Promise<str
       return await readLimited(res, opts.maxBytes, group);
     } catch (err) {
       if (err instanceof SourceSizeError) throw err;
-      lastErr = err; // Abbruch beim Lesen (Timeout) → Retry
+      lastErr = err;
+      if (isTimeout(err)) continue; // Lese-Timeout → Retry
+      throw new SourceNetworkError(group, attempt + 1, err);
     }
   }
   throw new SourceNetworkError(group, maxRetries + 1, lastErr);

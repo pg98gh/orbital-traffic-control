@@ -48,7 +48,7 @@ export function geodeticToEcef(g: Geodetic): Vec3 {
 }
 
 /**
- * ECEF [km] → geodätisch (WGS-84), Verfahren nach Bowring mit zwei Iterationen.
+ * ECEF [km] → geodätisch (WGS-84), Verfahren nach Bowring mit drei Iterationen.
  * Genauigkeit für Höhen zwischen -100 km und GEO deutlich besser als 1 mm.
  */
 export function ecefToGeodetic(p: Vec3): Geodetic {

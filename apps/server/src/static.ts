@@ -46,7 +46,8 @@ export function cacheControlFor(urlPath: string): string {
  */
 export class StaticFiles {
   private readonly root: string;
-  private readonly cache = new Map<string, StaticFile | null>();
+  static readonly MAX_ENTRIES = 5000;
+  private readonly cache = new Map<string, StaticFile>();
 
   constructor(
     root: string,
@@ -73,9 +74,12 @@ export class StaticFiles {
     const wantsBr = /\bbr\b/.test(acceptEncoding);
     const wantsGzip = /\bgzip\b/.test(acceptEncoding);
     const key = `${urlPath}|${wantsBr ? 'br' : wantsGzip ? 'gz' : 'id'}`;
-    if (this.cacheInMemory && this.cache.has(key)) return this.cache.get(key) ?? null;
+    const hit = this.cacheInMemory ? this.cache.get(key) : undefined;
+    if (hit) return hit;
     const file = await this.load(urlPath, wantsBr, wantsGzip);
-    if (this.cacheInMemory) this.cache.set(key, file);
+    // Nur Treffer cachen (Fehltreffer würden bei zufälligen URLs den Speicher füllen) und begrenzt
+    if (this.cacheInMemory && file && this.cache.size < StaticFiles.MAX_ENTRIES)
+      this.cache.set(key, file);
     return file;
   }
 

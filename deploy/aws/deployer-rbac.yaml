@@ -60,12 +60,8 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: otc-deployer
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: otc-deployer-token
-  namespace: otc
-  annotations:
-    kubernetes.io/service-account.name: otc-deployer
-type: kubernetes.io/service-account-token
+# Kein dauerhaftes Token-Secret: kurzlebige Tokens erzeugen und regelmäßig rotieren, z. B.
+#   kubectl -n otc create token otc-deployer --duration=720h
+# „secrets“ in der Role ist nur für Helm-Release-Daten (Standard-Treiber) nötig; mit HELM_DRIVER=configmap
+# und ingest.alertWebhook.existingSecret kann es entfernt werden. Die Namespaces tragen das Pod-Security-Label
+# „restricted“ (cloud-init), damit auch ein gestohlenes Token keine privilegierten Pods starten kann.

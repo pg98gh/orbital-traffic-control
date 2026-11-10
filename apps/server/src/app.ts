@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { gunzipSync } from 'node:zlib';
+import { gunzip } from 'node:zlib';
+import { promisify } from 'node:util';
 import { HASH_PATTERN } from '@otc/schema';
 import type { ServerConfig } from './config.js';
 import type { DataStore } from './data.js';
@@ -19,6 +20,29 @@ export interface AppDeps {
 
 const MAX_CSP_REPORT_BYTES = 16 * 1024;
 const SNAPSHOT_ROUTE = /^\/api\/snapshot\/([^/]+)$/;
+const gunzipAsync = promisify(gunzip);
+/** Feste Liste, damit Angreifer keine beliebigen Metrik-Labels erzeugen können */
+const CSP_DIRECTIVES = new Set([
+  'default-src',
+  'script-src',
+  'script-src-elem',
+  'script-src-attr',
+  'style-src',
+  'style-src-elem',
+  'style-src-attr',
+  'img-src',
+  'font-src',
+  'connect-src',
+  'worker-src',
+  'object-src',
+  'base-uri',
+  'frame-ancestors',
+  'form-action',
+  'frame-src',
+  'child-src',
+  'media-src',
+  'manifest-src',
+]);
 
 type Handled = { status: number; route: string };
 
@@ -103,8 +127,8 @@ export function createApp(deps: AppDeps) {
           (first as Record<string, unknown> | undefined)?.['effectiveDirective'] ??
           (first as Record<string, unknown> | undefined)?.['effective-directive'] ??
           (first as Record<string, unknown> | undefined)?.['violated-directive'];
-        if (typeof d === 'string' && /^[a-z-]{1,40}/.test(d))
-          directive = (/^[a-z-]{1,40}/.exec(d) ?? ['unknown'])[0];
+        const name = typeof d === 'string' ? (d.split(' ')[0] ?? '') : '';
+        directive = name && CSP_DIRECTIVES.has(name) ? name : 'other';
       } catch {
         /* ungültige Reports nur zählen */
       }
@@ -162,7 +186,7 @@ export function createApp(deps: AppDeps) {
         return { status: 404, route: '/api/snapshot/:hash' };
       }
       const gzipOk = /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''));
-      const body = gzipOk ? bytes : gunzipSync(bytes);
+      const body = gzipOk ? bytes : await gunzipAsync(bytes);
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       if (gzipOk) res.setHeader('Content-Encoding', 'gzip');

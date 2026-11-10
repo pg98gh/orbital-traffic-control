@@ -75,16 +75,22 @@ jobs:
       - name: Helm upgrade (atomar, automatischer Rollback bei Fehlschlag)
         env:
           KUBECONFIG: ${{ runner.temp }}/kubeconfig
+          NAMESPACE: ${{ vars.K8S_NAMESPACE || 'otc-staging' }}
+          IMAGE_TAG: sha-${{ github.sha }}
+          IMAGE_DIGEST: ${{ needs.image.outputs.digest }}
+          HOST: ${{ vars.STAGING_HOST }}
         run: |
           helm upgrade --install otc deploy/helm/otc \
-            --namespace "${{ vars.K8S_NAMESPACE || 'otc-staging' }}" --create-namespace \
+            --namespace "$NAMESPACE" \
             -f deploy/helm/values-production.yaml -f deploy/helm/values-staging.yaml \
-            --set-string image.tag=sha-${{ github.sha }} \
-            --set-string image.digest=${{ needs.image.outputs.digest }} \
-            --set-string "ingress.hosts[0].host=${{ vars.STAGING_HOST }}" \
+            --set-string "image.tag=$IMAGE_TAG" \
+            --set-string "image.digest=$IMAGE_DIGEST" \
+            --set-string "ingress.hosts[0].host=$HOST" \
             --atomic --wait --timeout 10m
       - name: Smoke-Test Staging
-        run: node scripts/smoke.mjs "${{ vars.STAGING_URL }}"
+        env:
+          URL: ${{ vars.STAGING_URL }}
+        run: node scripts/smoke.mjs "$URL"
       - name: Kubeconfig entfernen
         if: always()
         run: rm -f "$RUNNER_TEMP/kubeconfig"

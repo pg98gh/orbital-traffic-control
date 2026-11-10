@@ -188,7 +188,16 @@ describe('Ingest: fehlerhafte Antworten → nichts veröffentlicht, Alarm', () =
     expect(bad.alerts).toHaveLength(1);
   });
 
-  it.each([403, 404, 301])(
+  it('Nicht-Timeout-Netzwerkfehler (z. B. DNS/TLS): kein Retry, Abbruch', async () => {
+    const t = makeDeps(() => {
+      throw new TypeError('fetch failed');
+    });
+    expect((await runIngest(t.deps)).result).toBe('failed');
+    expect(t.calls).toHaveLength(1);
+    expect(t.sleeps).toHaveLength(0);
+  });
+
+  it.each([403, 404, 301, 303, 429])(
     'HTTP %i: kein Retry, Abbruch, Halt bis zur Freigabe, Alarm',
     async (status) => {
       const t = makeDeps(
@@ -239,7 +248,7 @@ describe('Ingest: fehlerhafte Antworten → nichts veröffentlicht, Alarm', () =
     const t = makeDeps((g, u) => {
       if (first) {
         first = false;
-        throw new TypeError('fetch failed');
+        throw new DOMException('timeout', 'TimeoutError');
       }
       return ok(g, u);
     });

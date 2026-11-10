@@ -150,6 +150,33 @@ describe('Überflug-Vorhersage', () => {
     expect(predictPasses(r.satrec, observer, later, later + 86_400_000)).toEqual([]);
   });
 
+  it('Zerfall mitten im Überflug → Pass wird verworfen, keine Exception, kein NaN', () => {
+    const r = ommToSatrec(omm({ MEAN_MOTION: 16.3, BSTAR: 0.01, MEAN_MOTION_DOT: 0.05 }));
+    if (!r.ok) throw new Error(r.reason);
+    const s = r.satrec;
+    // Zerfallszeitpunkt per Bisektion bestimmen
+    let lo = ISS_EPOCH_MS;
+    let hi = ISS_EPOCH_MS + 2 * 365 * 86_400_000;
+    expect(propagate(s, lo)).not.toBeNull();
+    while (hi - lo > 1000) {
+      const mid = (lo + hi) / 2;
+      if (propagate(s, mid)) lo = mid;
+      else hi = mid;
+    }
+    for (const before of [20_000, 90_000, 240_000]) {
+      const sub = propagate(s, lo - before);
+      if (!sub) continue;
+      const obs = { latDeg: sub.geodetic.latDeg, lonDeg: sub.geodetic.lonDeg, heightKm: 0 };
+      const passes = predictPasses(s, obs, lo - 30 * 60_000, lo + 30 * 60_000, { stepSeconds: 5 });
+      for (const p of passes) {
+        expect(
+          Number.isFinite(p.aosMs) && Number.isFinite(p.losMs) && Number.isFinite(p.tcaMs),
+        ).toBe(true);
+        expect(p.losMs).toBeLessThanOrEqual(lo);
+      }
+    }
+  });
+
   it('ist deterministisch', () => {
     const a = predictPasses(iss(), observer, t0, t0 + 86_400_000);
     const b = predictPasses(iss(), observer, t0, t0 + 86_400_000);

@@ -235,7 +235,7 @@ export async function runIngest(deps: IngestDeps): Promise<IngestResult> {
     let severity: 'medium' | 'high' = 'medium';
     if (err instanceof SourceHttpError) {
       reason = err.message;
-      if ([301, 302, 307, 308, 403, 404].includes(err.status)) {
+      if ((err.status >= 300 && err.status < 400) || [403, 404, 429].includes(err.status)) {
         halt = true; // Kein Retry, Mensch muss prüfen (Sperre oder URL-Änderung)
         severity = 'high';
       }

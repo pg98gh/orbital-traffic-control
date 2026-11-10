@@ -39,14 +39,17 @@ export function ommToSatrec(omm: OmmRecord): SatrecResult {
   if (omm.ECCENTRICITY < 0 || omm.ECCENTRICITY >= 1) return { ok: false, reason: 'eccentricity' };
   if (omm.MEAN_MOTION <= 0) return { ok: false, reason: 'mean-motion' };
   if (omm.INCLINATION < 0 || omm.INCLINATION > 180) return { ok: false, reason: 'inclination' };
-  if (!Number.isFinite(parseEpochUtc(omm.EPOCH))) return { ok: false, reason: 'epoch' };
+  const epochMs = parseEpochUtc(omm.EPOCH);
+  if (!Number.isFinite(epochMs)) return { ok: false, reason: 'epoch' };
 
   let satrec: SatRec;
   try {
     satrec = json2satrec({
       OBJECT_NAME: omm.OBJECT_NAME,
       OBJECT_ID: omm.OBJECT_ID ?? '',
-      EPOCH: omm.EPOCH,
+      // Normalisiert (UTC, „Z“): satellite.js hängt sonst blind „Z“ an und liefert bei
+      // Suffixen wie „+00:00“ oder „z“ jdsatepoch = NaN
+      EPOCH: new Date(epochMs).toISOString(),
       MEAN_MOTION: omm.MEAN_MOTION,
       ECCENTRICITY: omm.ECCENTRICITY,
       INCLINATION: omm.INCLINATION,
@@ -63,6 +66,7 @@ export function ommToSatrec(omm: OmmRecord): SatrecResult {
     return { ok: false, reason: 'sgp4-init' };
   }
   if (satrec.error !== 0) return { ok: false, reason: 'sgp4-init' };
+  if (!Number.isFinite(satrec.jdsatepoch)) return { ok: false, reason: 'epoch' };
   return { ok: true, satrec };
 }
 

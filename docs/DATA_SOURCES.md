@@ -70,6 +70,7 @@ Auf Snapshot-Ebene:
   das ist ein Pflichtpunkt der Go-Live-Checkliste (DEPLOYMENT.md).
 - Fixtures in `apps/ingest/test/fixtures/valid/` sind **synthetisch** (plausible, erfundene Bahnelemente; erzeugt mit
   `scripts/make-fixtures.mjs`). Sie werden nie an Nutzer ausgeliefert (ADR-008).
-- Antworten mit 301/302/307/308/403/404 setzen den Ingest auf „angehalten“ (`ingest-state.json` → `haltedReason`);
+- Antworten mit 3xx, 403, 404 oder 429 setzen den Ingest auf „angehalten“ (`ingest-state.json` → `haltedReason`);
   weitere Läufe werden übersprungen, bis ein Mensch den Halt aufhebt (`deploy/scripts/otc-ops.sh … clear-halt`).
 - Redirects werden nicht verfolgt (`redirect: 'manual'`), damit eine URL-Änderung als 301 erkannt wird.
+- Wiederholt wird ausschließlich bei Timeouts (`TimeoutError`/`AbortError`), max. 2× mit Backoff; DNS-/TLS-/Verbindungsfehler brechen den Lauf sofort ab.

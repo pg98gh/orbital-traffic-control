@@ -33,6 +33,15 @@ describe('ommToSatrec', () => {
     expect(propagate(satrec, ISS_EPOCH_MS)).not.toBeNull();
   });
 
+  it.each(['+00:00', 'z', 'Z', '+0000'])('EPOCH mit Suffix %s ergibt gültige Epoche', (suffix) => {
+    const r = ommToSatrec(omm({ EPOCH: `${ISS_OMM.EPOCH}${suffix}` }));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(Number.isFinite(r.satrec.jdsatepoch)).toBe(true);
+    expect(Math.abs(satrecEpochMs(r.satrec) - ISS_EPOCH_MS)).toBeLessThan(1);
+    expect(propagate(r.satrec, ISS_EPOCH_MS + 60_000)).not.toBeNull();
+  });
+
   it('interpretiert EPOCH ohne Zeitzone als UTC', () => {
     expect(Math.abs(satrecEpochMs(mustSatrec()) - ISS_EPOCH_MS)).toBeLessThan(1);
   });
@@ -49,14 +58,11 @@ describe('ommToSatrec', () => {
     expect(ommToSatrec(input)).toEqual({ ok: false, reason });
   });
 
-  it('meldet Initialisierungsfehler der Bibliothek als sgp4-init', () => {
-    // Eine Mittlere Bewegung nahe 0 erzeugt in SGP4 einen Fehlercode (Testfall 33334 im Vallado-Set)
-    const r = ommToSatrec(omm({ MEAN_MOTION: 0.00001, ECCENTRICITY: 0.5602877 }));
-    if (r.ok) {
-      expect(canPropagateAtEpoch(r.satrec)).toBe(false);
-    } else {
-      expect(r.reason).toBe('sgp4-init');
-    }
+  it('Mittlere Bewegung nahe 0 (Vallado-Fall 33334) → definierter Init-Fehler', () => {
+    expect(ommToSatrec(omm({ MEAN_MOTION: 0.00001, ECCENTRICITY: 0.5602877 }))).toEqual({
+      ok: false,
+      reason: 'sgp4-init',
+    });
   });
 
   it('Testpropagation zur Epoche gelingt für gültige Bahnen', () => {

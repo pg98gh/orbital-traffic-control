@@ -34,7 +34,14 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - name: Unit- und Contract-Tests (ohne Netzwerkzugriff)
-        run: unshare --net --map-root-user pnpm test || pnpm test
+        run: |
+          # Netzwerk-Namespace, falls verfügbar; ein Testfehler führt NICHT zu einem Lauf mit Netzwerk
+          if unshare --net --map-root-user true 2>/dev/null; then
+            unshare --net --map-root-user pnpm test
+          else
+            echo "::warning::unshare nicht verfügbar – Tests laufen ohne Netzwerksperre"
+            pnpm test
+          fi
       - run: pnpm build
         env:
           APP_VERSION: ${{ github.sha }}
@@ -45,9 +52,9 @@ jobs:
         run: node scripts/license-check.mjs apps/web/dist/licenses.txt
       - name: Secret-Scan (Repository-Historie und Build-Artefakte)
         run: |
-          docker run --rm -v "$PWD:/repo" -w /repo zricethezav/gitleaks:v8.30.0 git --redact -v --config .gitleaks.toml .
+          docker run --rm -v "$PWD:/repo" -w /repo zricethezav/gitleaks:v8.30.0@sha256:691af3c7c5a48b16f187ce3446d5f194838f91238f27270ed36eef6359a574d9 git --redact -v --config .gitleaks.toml .
           for d in apps/web/dist apps/server/dist apps/ingest/dist; do
-            docker run --rm -v "$PWD:/repo" -w /repo zricethezav/gitleaks:v8.30.0 dir --redact -v --config .gitleaks.toml "$d"
+            docker run --rm -v "$PWD:/repo" -w /repo zricethezav/gitleaks:v8.30.0@sha256:691af3c7c5a48b16f187ce3446d5f194838f91238f27270ed36eef6359a574d9 dir --redact -v --config .gitleaks.toml "$d"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -112,7 +119,7 @@ jobs:
           done > rendered.yaml
           ~/go/bin/kubeconform -strict -summary -kubernetes-version 1.36.0 \
             -schema-location default \
-            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/49729e49e8f062933e3716a26540d41b0cd0856c/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             rendered.yaml
 
   image:

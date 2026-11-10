@@ -11,7 +11,7 @@ import { loadServerConfig, type ServerConfig } from '../src/config.js';
 import { DataStore } from '../src/data.js';
 import { contentSecurityPolicy } from '../src/headers.js';
 import { Metrics } from '../src/metrics.js';
-import { RateLimiter, clientKey } from '../src/ratelimit.js';
+import { RateLimiter, clientKey, normalizeIp } from '../src/ratelimit.js';
 import { StaticFiles, cacheControlFor } from '../src/static.js';
 import { fixtureResponder, makeDeps, NOW } from '../../ingest/test/helpers.js';
 
@@ -251,6 +251,12 @@ describe('Daten-API', () => {
     expect(ctx.metrics.render({})).toContain(
       'otc_csp_reports_total{directive="script-src-elem"} 1',
     );
+    await fetch(ctx.base + '/api/csp-report', {
+      method: 'POST',
+      body: JSON.stringify({ 'csp-report': { 'violated-directive': 'zufall-abc' } }),
+    });
+    expect(ctx.metrics.render({})).not.toContain('zufall-abc');
+    expect(ctx.metrics.render({})).toContain('directive="other"');
   });
 });
 
@@ -275,6 +281,12 @@ describe('Statische Dateien', () => {
       (await fetch(ctx.base + '/assets/app-abc123.js', { headers: { 'if-none-match': etag } }))
         .status,
     ).toBe(304);
+  });
+
+  it('Fehltreffer werden nicht gecacht (kein Speicherwachstum durch zufällige URLs)', async () => {
+    const files = new StaticFiles(webRoot);
+    for (let i = 0; i < 50; i++) expect(await files.get(`/zufall-${i}.png`, '')).toBeNull();
+    expect((files as unknown as { cache: Map<string, unknown> }).cache.size).toBe(0);
   });
 
   it('keine Dotfiles, kein Traversal, 404 für fehlende Dateien', async () => {
@@ -314,6 +326,14 @@ describe('Hilfsfunktionen', () => {
     rl.take('c', 10_000); // maxEntries erreicht → prune
     expect(rl.size).toBeLessThanOrEqual(2);
     expect(new RateLimiter(0).take('x', 0)).toBe(true);
+  });
+
+  it('IPv6 wird auf /64 normalisiert, IPv4 bleibt', () => {
+    expect(normalizeIp('2001:db8:1:2:aaaa::1')).toBe('2001:db8:1:2::/64');
+    expect(normalizeIp('2001:db8:1:2:bbbb:cccc:dddd:eeee')).toBe('2001:db8:1:2::/64');
+    expect(normalizeIp('2001:db8::5')).toBe('2001:db8:0:0::/64');
+    expect(normalizeIp('::ffff:1.2.3.4')).toBe('1.2.3.4');
+    expect(normalizeIp('1.2.3.4')).toBe('1.2.3.4');
   });
 
   it('clientKey respektiert die Anzahl vertrauenswürdiger Proxys', () => {

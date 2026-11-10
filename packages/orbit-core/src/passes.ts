@@ -76,7 +76,9 @@ function bisectHorizon(
   let hi = b;
   while (hi - lo > tol) {
     const mid = (lo + hi) / 2;
-    const above = el(mid) > 0;
+    const e = el(mid);
+    if (Number.isNaN(e)) return Number.NaN; // Propagation bricht mitten im Pass ab → Pass verwerfen
+    const above = e > 0;
     if (above === aboveAtA) lo = mid;
     else hi = mid;
   }
@@ -114,7 +116,10 @@ function goldenMax(f: (t: number) => number, a: number, b: number, tol: number):
  * Überflug-Vorhersage für einen Beobachter im Zeitfenster [startMs, endMs].
  * Vorgehen: Grobraster der Elevation, Horizontdurchgänge (AOS/LOS) per Bisektion auf `toleranceMs`
  * verfeinert, Kulmination (TCA) per Goldenem Schnitt um das Rastermaximum.
- * Sichtbarkeit: Satellit beleuchtet (konischer Erdschatten) und Sonne beim Beobachter < −6°.
+ * Sichtbarkeit: Satellit beleuchtet (konischer Erdschatten) und Sonne beim Beobachter < −6°,
+ * ausgewertet an den `pathPoints` Stützpunkten (kurze sichtbare Abschnitte zwischen zwei Punkten
+ * können entfallen). Horizont geometrisch (0°, ohne Refraktion); Pässe kürzer als ein Rasterschritt
+ * werden nicht gefunden. GMST aus UTC statt UT1 (ΔUT1 < 0,9 s), Polbewegung vernachlässigt.
  */
 export function predictPasses(
   satrec: SatRec,
@@ -148,6 +153,7 @@ export function predictPasses(
     const tcaLook = look(tca);
     const aosLook = look(aos);
     const losLook = look(los);
+    if (Number.isNaN(aos) || Number.isNaN(los) || Number.isNaN(tca)) return;
     if (!tcaLook || !aosLook || !losLook) return;
     if (tcaLook.elevationDeg < minMax) return;
     const path: PassPoint[] = [];
@@ -188,6 +194,7 @@ export function predictPasses(
     if (Number.isNaN(cur)) break; // z. B. Zerfall im Fenster: bisherige Überflüge liefern
     if (!inPass && cur > 0) {
       aos = bisectHorizon(el, t, next, false, tol);
+      if (Number.isNaN(aos)) break;
       inPass = true;
       startsInProgress = false;
       coarseMaxT = next;

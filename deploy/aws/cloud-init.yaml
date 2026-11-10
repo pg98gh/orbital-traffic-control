@@ -75,7 +75,9 @@ write_files:
       mkdir -p /var/lib/rancher/k3s/server/logs
 
       # k3s (gepinnte Version, offizielles Installationsskript)
-      curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="$K3S_VERSION" sh -s - server
+      # Installationsskript aus dem getaggten Release-Stand (nicht „latest“); Binary prüft das Skript per sha256
+      curl -sfL "https://raw.githubusercontent.com/k3s-io/k3s/${K3S_VERSION}/install.sh" -o /tmp/k3s-install.sh
+      INSTALL_K3S_VERSION="$K3S_VERSION" sh /tmp/k3s-install.sh server
       export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
       until kubectl get nodes >/dev/null 2>&1; do sleep 3; done
 
@@ -111,8 +113,14 @@ write_files:
                   ingressClassName: traefik
       YAML
 
-      kubectl create namespace otc --dry-run=client -o yaml | kubectl apply -f -
-      kubectl create namespace otc-staging --dry-run=client -o yaml | kubectl apply -f -
+      # Namespaces mit Pod Security Admission „restricted“ (der Chart erfüllt das Profil)
+      for ns in otc otc-staging; do
+        kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f -
+        kubectl label namespace "$ns" --overwrite \
+          pod-security.kubernetes.io/enforce=restricted \
+          pod-security.kubernetes.io/audit=restricted \
+          pod-security.kubernetes.io/warn=restricted
+      done
       echo "Bootstrap abgeschlossen."
 
 runcmd:

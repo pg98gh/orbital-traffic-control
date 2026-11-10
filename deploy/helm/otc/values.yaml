@@ -117,11 +117,12 @@ ingress:
     secretName: ''
   # Setzt die Annotation cert-manager.io/cluster-issuer (cert-manager muss installiert sein)
   certManagerClusterIssuer: ''
-  # Traefik-Middleware für Rate-Limiting auf /api/* (nur mit className: traefik und Traefik-CRDs)
+  # Traefik-Middleware für Rate-Limiting (nur mit className: traefik und Traefik-CRDs). Gilt für ALLE Pfade
+  # (auch Assets – Cesium lädt beim Start viele Dateien), daher großzügig; /api/* begrenzt der Server zusätzlich.
   traefikRateLimit:
     enabled: false
-    average: 20
-    burst: 60
+    average: 100
+    burst: 300
 
 # Ingest (CronJob) --------------------------------------------------------------
 ingest:
