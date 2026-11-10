@@ -1,0 +1,210 @@
+# Orbital Traffic Control – Standardwerte
+# Eine Übersicht aller Werte steht in README.md dieses Charts.
+
+image:
+  repository: ghcr.io/pg98gh/orbital-traffic-control
+  # Standard: appVersion des Charts (mit "v"-Präfix)
+  tag: ''
+  # Empfohlen in Production: unveränderlicher Digest (sha256:…); hat Vorrang vor tag
+  digest: ''
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ''
+fullnameOverride: ''
+
+# Freier Name der Umgebung (erscheint in Logs/Alarmen), z. B. production, staging
+environment: production
+
+# Gemeinsame Pod-Einstellungen ------------------------------------------------
+serviceAccount:
+  create: true
+  name: ''
+  annotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  privileged: false
+  capabilities:
+    drop: ['ALL']
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+priorityClassName: ''
+
+# Web/API-Server ----------------------------------------------------------------
+server:
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      memory: 384Mi
+  config:
+    # CSP zunächst als Report-Only testen (SECURITY.md), dann scharf schalten
+    cspReportOnly: false
+    # HSTS-preload erst nach ausdrücklicher Freigabe durch einen Menschen
+    hstsPreload: false
+    # X-Robots-Tag: noindex (z. B. für Staging)
+    noindex: false
+    # Fremde https-Origins mit Lesezugriff auf /api/* (keine Wildcard)
+    allowedOrigins: []
+    # Anzahl Proxys vor dem Pod (Ingress-Controller = 1), für das Rate-Limit pro Client
+    trustProxyHops: 1
+    # Anfragen pro Minute und Client-IP auf /api/* (zusätzlich zum Ingress-Limit), 0 = aus
+    rateLimitPerMinute: 600
+    accessLog: false
+    # Kontaktweg für /.well-known/security.txt
+    securityContact: https://github.com/pg98gh/orbital-traffic-control/security/advisories/new
+  extraEnv: []
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  # Pods möglichst auf verschiedene Nodes verteilen (bei Single-Node ohne Wirkung)
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+  affinity: {}
+  terminationGracePeriodSeconds: 20
+  livenessProbe:
+    httpGet: { path: /healthz, port: metrics }
+    periodSeconds: 10
+    failureThreshold: 3
+  readinessProbe:
+    httpGet: { path: /readyz, port: metrics }
+    periodSeconds: 5
+    failureThreshold: 2
+  startupProbe:
+    httpGet: { path: /healthz, port: metrics }
+    periodSeconds: 2
+    failureThreshold: 30
+
+service:
+  type: ClusterIP
+  port: 80
+  metricsPort: 9090
+  annotations: {}
+
+ingress:
+  enabled: true
+  # k3s: traefik; ingress-nginx: nginx; leer = Cluster-Standard
+  className: ''
+  annotations: {}
+  hosts:
+    - host: otc.example.com
+  tls:
+    enabled: true
+    # Leer → <fullname>-tls
+    secretName: ''
+  # Setzt die Annotation cert-manager.io/cluster-issuer (cert-manager muss installiert sein)
+  certManagerClusterIssuer: ''
+  # Traefik-Middleware für Rate-Limiting auf /api/* (nur mit className: traefik und Traefik-CRDs)
+  traefikRateLimit:
+    enabled: false
+    average: 20
+    burst: 60
+
+# Ingest (CronJob) --------------------------------------------------------------
+ingest:
+  enabled: true
+  # Höchstens alle 2 Stunden, nicht zur vollen Stunde (CelesTrak-Usage-Policy, DATA_SOURCES.md)
+  schedule: '17 */2 * * *'
+  timeZone: Etc/UTC
+  # Kill-Switch (RB-1): true → CronJob angehalten
+  suspend: false
+  # Zweiter Kill-Switch auf Anwendungsebene (wirkt auch auf manuell gestartete Jobs)
+  appEnabled: true
+  # Einmaliger Lauf direkt nach "helm install" (Helm-Hook), damit sofort Daten vorhanden sind
+  runOnInstall: true
+  sourceName: CelesTrak
+  # Vor Go-Live gegen die aktuelle CelesTrak-Dokumentation („GP Data Formats“) prüfen
+  sourceUrlTemplate: 'https://celestrak.org/NORAD/elements/gp.php?GROUP={group}&FORMAT=json'
+  # Gruppe:Kategorie, spezifischste zuerst
+  groups: 'stations:station,starlink:starlink,gnss:gnss,weather:weather,active:other,cosmos-1408-debris:debris,fengyun-1c-debris:debris,iridium-33-debris:debris,cosmos-2251-debris:debris'
+  # Eindeutiger User-Agent mit Projektname und Kontakt-URL (keine private E-Mail)
+  userAgent: 'OrbitalTrafficControl/1.0 (+https://github.com/pg98gh/orbital-traffic-control)'
+  minIntervalMinutes: 110
+  fetchTimeoutMs: 60000
+  maxBytesPerGroup: 52428800
+  maxEpochAgeDays: 60
+  minCountRatio: 0.8
+  maxRejectRatio: 0.05
+  snapshotRetentionDays: 7
+  logRetentionDays: 30
+  # Alarm-Webhook (https). Bevorzugt existingSecret verwenden; der Wert wird nie geloggt.
+  alertWebhook:
+    existingSecret: ''
+    existingSecretKey: ALERT_WEBHOOK_URL
+    # Nur für Tests: Wert direkt (landet als Secret im Cluster und in der Helm-Release-History)
+    value: ''
+  extraEnv: []
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      memory: 768Mi
+  activeDeadlineSeconds: 900
+  startingDeadlineSeconds: 600
+  # Keine Kubernetes-Wiederholungen: Wiederholungen regelt die Anwendung (max. 2 nur bei Timeout)
+  backoffLimit: 0
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  ttlSecondsAfterFinished: 86400
+
+# Speicher für Snapshots, Manifest und Ingest-Zustand ---------------------------
+persistence:
+  enabled: true
+  existingClaim: ''
+  # k3s: local-path; EKS: gp3 (RWO) oder efs-sc (RWX)
+  storageClass: ''
+  # ReadWriteOnce genügt auf einem einzelnen Node (VPS). Mehrere Nodes: ReadWriteMany (z. B. EFS).
+  accessModes: ['ReadWriteOnce']
+  size: 2Gi
+  # PVC bei "helm uninstall" behalten
+  keep: true
+  annotations: {}
+
+# Netzwerk-Isolation ------------------------------------------------------------
+networkPolicy:
+  enabled: true
+  # Namespace des Ingress-Controllers (k3s/Traefik: kube-system, ingress-nginx: ingress-nginx)
+  ingressControllerNamespace: kube-system
+  # Namespace, aus dem Prometheus Metriken abholen darf
+  monitoringNamespace: monitoring
+  # Ingest darf nur HTTPS ins Internet, nie in private Netze oder zum Cloud-Metadatendienst
+  ingestEgressExceptCidrs:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 169.254.0.0/16
+    - 100.64.0.0/10
+
+# Monitoring (Prometheus Operator) ---------------------------------------------
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}
+  prometheusRule:
+    enabled: false
+    labels: {}

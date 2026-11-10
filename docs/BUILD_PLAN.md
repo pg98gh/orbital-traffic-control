@@ -1,5 +1,18 @@
 # Build-Plan
 
+## Stand (2026-11-10)
+
+| Phase | Stand | Offen (Abnahme) |
+|---|---|---|
+| 0 Fundament | umgesetzt (Workspace, strict TS, ESLint+security, Prettier, CI, Dependabot, gitleaks) | CI-Lauf auf GitHub; Branch-Schutz (Mensch) |
+| 1 Orbit-Kern | umgesetzt, 32 SGP4-Referenzfälle < 1 m, ≈ 99 % Coverage, 50 000 Objekte ≈ 28 ms | Review `orbit-math-reviewer` |
+| 2 Ingest & API | umgesetzt (Kubernetes-Variante, ADR-004/005), alle Contract-Tests | CelesTrak-URL gegen Live-Doku prüfen |
+| 3 Globus-MVP | umgesetzt (Cesium ohne Ion, Worker, PointPrimitives, Lade-Kette) | fps/Heap auf echten Geräten messen |
+| 4 Interaktion | umgesetzt (Details, Bahnlinie, Suche, Filter, Zeitsteuerung, teilbarer Link) | E2E auf allen Browsern in CI |
+| 5 Überflug-Alarm | umgesetzt (Geolocation/Städte, Liste, Polardiagramm, Benachrichtigung, Netzwerk-Mitschnitt-Test) | ISS-Vergleich mit unabhängiger Referenz |
+| 6 Geräte & PWA | umgesetzt (2D-Fallback, Qualitätsstufen, PWA/Offline, a11y, DE/EN) | Gerätematrix manuell, Lighthouse |
+| 7 Produktionsreife | Header/CSP + Report-Endpunkt, Staging/Production-Pipelines, Alarme, Rollback-Werkzeuge, Rechtstext-Entwürfe | Rollback-Übung, Lasttest, externe Checks, Go-Live-Freigabe |
+
 Arbeite die Phasen strikt nacheinander ab. Eine Phase gilt erst als fertig, wenn alle Abnahmekriterien erfüllt sind und `/verify` grün ist. Am Ende jeder Phase: kurze Zusammenfassung an den Menschen, was fertig ist und was offen bleibt.
 
 ---

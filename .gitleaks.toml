@@ -1,0 +1,8 @@
+title = "OTC gitleaks-Konfiguration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Der Cesium-Patch ENTFERNT den öffentlich im npm-Paket @cesium/engine enthaltenen Ion-Demo-Token; die Diff-Zeile enthält ihn daher zwangsläufig."
+paths = ['''^patches/@cesium__engine@[0-9.]+\.patch$''']

@@ -1,0 +1,20 @@
+apiVersion: v2
+name: otc
+description: Orbital Traffic Control – Echtzeit-Globus aller Objekte im Erdorbit (Web/API-Server + Ingest-CronJob)
+type: application
+version: 1.0.0
+appVersion: '1.0.0'
+kubeVersion: '>=1.27.0-0'
+home: https://github.com/pg98gh/orbital-traffic-control
+sources:
+  - https://github.com/pg98gh/orbital-traffic-control
+keywords:
+  - satellites
+  - orbit
+  - sgp4
+  - cesium
+maintainers:
+  - name: pg98gh
+    url: https://github.com/pg98gh
+annotations:
+  artifacthub.io/license: MIT

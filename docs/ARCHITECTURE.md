@@ -9,17 +9,25 @@
 
 ## Systemübersicht
 
-```
-                 alle 2 h (Cron)
-CelesTrak  ───────────────────────►  Ingest-Worker  ──validiert──►  R2
-(OMM JSON)                           (apps/ingest)                  ├─ snapshots/<sha256>.json.gz   (immutable)
-                                                                    ├─ manifest.json                (Zeiger, kurz gecacht)
-                                                                    └─ satcat-meta.json.gz          (optional)
+> **Betriebsvariante (ADR-004):** Statt Cloudflare (Pages/Worker/R2) läuft OTC als **Container in Kubernetes**
+> (k3s auf einem AWS-VPS, Installation per **Helm-Chart** `deploy/helm/otc`). Die Leitprinzipien bleiben unverändert;
+> R2 wird durch ein Volume ersetzt, der Worker durch einen Node-Server plus Kubernetes-CronJob.
 
-Browser ──► Cloudflare Pages (HTML, JS, Cesium-Assets, Fallback-Snapshot)
-        └─► /api/manifest  ──► /api/snapshot/<hash>   (Edge-Cache, global)
 ```
+                 alle 2 h (CronJob, Minute 17)
+CelesTrak  ───────────────────────►  Ingest-Job (apps/ingest) ──validiert──►  Volume /data (PVC)
+(OMM JSON)                                                                    ├─ snapshots/<sha256>.json.gz   (immutable)
+                                                                              ├─ manifest.json                (Zeiger, zuletzt geschrieben)
+                                                                              ├─ ingest-state.json            (letzter Lauf, Halt-Status)
+                                                                              ├─ cache/groups/<gruppe>.json   (je Gruppe max. 1 Abruf pro Update)
+                                                                              └─ ingest-log/YYYY-MM-DD.jsonl  (30 Tage)
 
+Browser ──HTTPS──► Traefik (Ingress, TLS) ──► Server-Pods (apps/server, ≥2 Replikas, Volume read-only)
+                                               ├─ /, /assets/*, /cesium/<version>/*   (App, gebündelte Cesium-Assets)
+                                               ├─ /api/manifest  ──► /api/snapshot/<hash>
+                                               ├─ /api/health, /api/csp-report
+                                               └─ :9090 /metrics, /healthz, /readyz   (nur clusterintern)
+```
 ## Komponenten
 
 ### `packages/schema`
@@ -28,12 +36,17 @@ Browser ──► Cloudflare Pages (HTML, JS, Cesium-Assets, Fallback-Snapshot)
 
 ### `packages/orbit-core`
 - Reine Funktionen, deterministisch, ohne DOM, ohne `fetch`, ohne globale Zeit (`Date.now()` wird immer als Parameter übergeben)
-- Läuft identisch im Web Worker, in Node (Tests) und im Cloudflare Worker
+- Läuft identisch im Web Worker, in Node (Tests) und im Ingest
 
-### `apps/ingest` (Cloudflare Worker)
-- `scheduled()`: Abruf → Validierung → Normalisierung → Komprimierung → Hash → R2-Schreiben → Manifest-Update (in genau dieser Reihenfolge; Manifest wird **zuletzt** geschrieben)
-- `fetch()`: liefert `/api/*` mit Cache-Headern
-- Kein Zustand außer R2. Kein Datenbank-Server.
+### `apps/ingest` (Kubernetes-CronJob, Node)
+- `cli.ts`: Abruf → Validierung → Normalisierung → Komprimierung → Hash → Schreiben → Zurücklesen/Hash-Prüfung → Manifest-Update (in genau dieser Reihenfolge; Manifest wird **zuletzt** geschrieben, atomar per Rename)
+- `rollback.ts`: Daten-Rollback (Manifest → `previous`) und Aufheben eines Ingest-Halts
+- Kein Zustand außer dem Volume. Kein Datenbank-Server. Über HTTP nicht auslösbar.
+
+### `apps/server` (Deployment, Node ohne Framework)
+- Liefert die Web-App (vorkomprimiert br/gzip) und `/api/*` mit den Cache-Headern unten
+- Security-Header + CSP für jede Antwort, Rate-Limit pro Client, nur GET/HEAD (Ausnahme: CSP-Reports)
+- Liest das Volume **read-only**; interner Port 9090 für Probes und Prometheus-Metriken
 
 ### `apps/web`
 - Haupt-Thread: UI, Cesium-Rendering, Eingaben
@@ -105,3 +118,39 @@ Format: `### ADR-NNN: Titel` · Datum · Kontext · Entscheidung · Konsequenzen
 - **Kontext:** Neue Objekte haben 6-stellige Katalognummern, die im TLE-Format nicht darstellbar sind.
 - **Entscheidung:** Ausschließlich OMM (JSON) verarbeiten.
 - **Konsequenzen:** Bibliothek muss OMM-Eingabe unterstützen (in Phase 1 verifizieren).
+
+### ADR-004: Kubernetes (k3s) auf einem AWS-VPS mit Helm statt Cloudflare
+- **Datum:** 2026-11-10
+- **Kontext:** Der Betreiber möchte die Anwendung als Helm-Chart auf einem AWS-VPS betreiben (ausdrücklicher Wunsch). Der ursprüngliche Plan sah Cloudflare Pages/Worker/R2 vor.
+- **Entscheidung:** Ein Container-Image mit zwei Einstiegspunkten: `apps/server` (Deployment, ≥ 2 Replikas, RollingUpdate ohne Ausfall, PDB) und `apps/ingest` (CronJob, `concurrencyPolicy: Forbid`, keine Kubernetes-Retries). Speicher ist ein PersistentVolume; der Server mountet es read-only. Ingress über Traefik (k3s-Standard), TLS über cert-manager/Let's Encrypt. Alle Architekturprinzipien (statisch zuerst, ein Snapshot für alle, degradieren statt ausfallen, keine Personendaten) bleiben erhalten.
+- **Konsequenzen:** + volle Kontrolle, keine Bindung an einen Edge-Anbieter, ein Artefakt für alle Umgebungen. − Kein globales Edge-Netz: Ein einzelner VPS ist ein Single Point of Failure (Hochverfügbarkeit nur auf Pod-Ebene). Abmilderung: Client-Fallbacks (Service-Worker-Cache, mitgelieferter Snapshot), lange Cache-Zeiten; für echte Hochverfügbarkeit Stufe 2: CDN (z. B. CloudFront) vor der Instanz und/oder zweiter Node/zweite Region mit RWX-Speicher (EFS) bzw. Objektspeicher. − Betriebsaufwand für OS/k3s-Updates (unattended-upgrades, gepinnte Versionen).
+
+### ADR-005: Dateisystem-Volume statt R2
+- **Datum:** 2026-11-10
+- **Kontext:** Ohne Cloudflare entfällt R2. S3 wäre möglich, bringt aber ein großes SDK und IAM-Konfiguration mit.
+- **Entscheidung:** `Storage`-Schnittstelle mit `FsStorage` (atomare Schreibvorgänge per temporärer Datei + Rename, strenge Schlüsselprüfung gegen Pfad-Traversal). Gleiches Schlüssel-Layout wie zuvor in R2. Daten sind reproduzierbar (nächster Ingest-Lauf).
+- **Konsequenzen:** Einfach, keine Cloud-Credentials. Mehrere Nodes erfordern ReadWriteMany (EFS) oder einen späteren S3-Adapter derselben Schnittstelle.
+
+### ADR-006: Minimaler Patch an CesiumJS statt CSP-Ausnahmen
+- **Datum:** 2026-11-10
+- **Kontext:** `@cesium/engine` 26.5 erzeugt ein `<style>`-Element (Credit-Lightbox), setzt ein `style`-Attribut zur Feature-Erkennung, nutzt ein Inline-Style im Ion-Logo und bündelt einen öffentlichen Ion-Evaluierungs-Token. Unter `style-src 'self'` führte das zu CSP-Verletzungen; der Token widerspricht ADR-002/SECURITY.md.
+- **Entscheidung:** `pnpm patch` (`patches/@cesium__engine@26.5.0.patch`): CSSOM statt `style`-Attribut, kein dynamisches `<style>` (Regeln unverändert in `apps/web/src/cesium-credits.css`), Klasse statt Inline-Style, kein Default-Token. Keine Lockerung der CSP.
+- **Konsequenzen:** Bei jedem Cesium-Update Patch und CSS abgleichen (pnpm bricht bei nicht anwendbarem Patch die Installation ab). E2E-Test „keine CSP-Verletzungen“ sichert das ab.
+
+### ADR-007: Node 24 LTS, TypeScript 6.0, pnpm 10
+- **Datum:** 2026-11-10
+- **Kontext:** Node 26 ist erst seit Ende Oktober 2026 LTS; TypeScript 7 (nativ) wird von typescript-eslint noch nicht unterstützt (Peer-Range < 6.1); pnpm 11/12 sind neu.
+- **Entscheidung:** Konservativ: Node 24.22.2 (LTS bis 04/2028, `.nvmrc`), TypeScript 6.0.3, pnpm 10.28.0. Upgrades per Dependabot mit 3 Tagen Wartezeit.
+- **Konsequenzen:** Bewährte Toolchain; Upgrade auf Node 26/TS 7 als eigener PR, sobald das Ökosystem nachzieht.
+
+### ADR-008: Mitgelieferter Fallback-Snapshot nur aus echten Production-Daten
+- **Datum:** 2026-11-10
+- **Kontext:** Lade-Kette Stufe 4 braucht einen im Build enthaltenen Snapshot. Synthetische Test-Fixtures dürfen Nutzern nie als echte Positionen gezeigt werden.
+- **Entscheidung:** Die Release-Pipeline lädt den aktuellen Production-Snapshot (`scripts/fetch-fallback.mjs`, Hash-geprüft) und bettet ihn ins Image ein. Ohne Production-URL (erstes Release) enthält das Image keinen Fallback; die Lade-Kette endet dann mit der Fehlerseite „Erneut versuchen“.
+- **Konsequenzen:** Erstes Release ohne Stufe 4; ab dem zweiten Release vollständig.
+
+### ADR-009: CSP-Report-Endpunkt per POST
+- **Datum:** 2026-11-10
+- **Kontext:** SECURITY.md erlaubt für `/api/*` nur GET/HEAD; Phase 7 verlangt einen CSP-Report-Endpunkt, Browser senden Reports per POST.
+- **Entscheidung:** Einzige Ausnahme `POST /api/csp-report`: Körper ≤ 16 KB, nur die verletzte Direktive wird gezählt (Prometheus) und gesampelt geloggt (max. 20/min), keine IP, kein User-Agent, keine Dokument-URL. Rate-Limit greift auch hier.
+- **Konsequenzen:** Eingetragen unter SECURITY.md „Ausnahmen“.

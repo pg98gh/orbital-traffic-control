@@ -1,0 +1,55 @@
+import type { ServerResponse } from 'node:http';
+import type { ServerConfig } from './config.js';
+
+/**
+ * Content Security Policy laut docs/SECURITY.md. Abweichungen nur mit Eintrag unter „Ausnahmen“.
+ * `report-uri` ergänzt `report-to` für Browser ohne Reporting-API (Firefox); siehe Ausnahme A-2.
+ */
+export function contentSecurityPolicy(): string {
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "worker-src 'self' blob:",
+    "style-src 'self'",
+    "img-src 'self' data: blob:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+    "form-action 'none'",
+    'upgrade-insecure-requests',
+    'report-uri /api/csp-report',
+    'report-to csp-endpoint',
+  ].join('; ');
+}
+
+export function securityHeaders(config: ServerConfig): Record<string, string> {
+  const h: Record<string, string> = {
+    [config.CSP_REPORT_ONLY ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy']:
+      contentSecurityPolicy(),
+    'Reporting-Endpoints': 'csp-endpoint="/api/csp-report"',
+    'Strict-Transport-Security': `max-age=63072000; includeSubDomains${config.HSTS_PRELOAD ? '; preload' : ''}`,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'geolocation=(self), camera=(), microphone=(), payment=(), usb=()',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'X-Frame-Options': 'DENY',
+  };
+  if (config.NOINDEX) h['X-Robots-Tag'] = 'noindex, nofollow';
+  return h;
+}
+
+export function applyHeaders(res: ServerResponse, headers: Record<string, string>): void {
+  for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
+}
+
+export const CACHE = {
+  immutable: 'public, max-age=31536000, immutable',
+  manifest: 'public, max-age=60, stale-while-revalidate=600, stale-if-error=86400',
+  noCache: 'no-cache',
+  noStore: 'no-store',
+  short: 'public, max-age=3600',
+  day: 'public, max-age=86400',
+} as const;

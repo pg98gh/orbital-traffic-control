@@ -1,0 +1,114 @@
+{{- if .Values.networkPolicy.enabled }}
+# Standard: alles verbieten, nur explizit Erlaubtes zulassen
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "otc.fullname" . }}-default-deny
+  labels:
+    {{- include "otc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "otc.selectorLabels" . | nindent 6 }}
+  policyTypes: ["Ingress", "Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "otc.fullname" . }}-server
+  labels:
+    {{- include "otc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "otc.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    # HTTP nur vom Ingress-Controller (und Helm-Test-Pods dieses Releases)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingressControllerNamespace }}
+        - podSelector:
+            matchLabels:
+              {{- include "otc.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: test
+      ports:
+        - port: http
+          protocol: TCP
+    # Metriken nur aus dem Monitoring-Namespace
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoringNamespace }}
+      ports:
+        - port: metrics
+          protocol: TCP
+  # Der Server braucht keinen ausgehenden Verkehr
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "otc.fullname" . }}-ingest
+  labels:
+    {{- include "otc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "otc.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: ingest
+  policyTypes: ["Ingress", "Egress"]
+  ingress: []
+  egress:
+    # DNS
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    # HTTPS ins Internet (Datenquelle, Alarm-Webhook), nie in private Netze/Metadatendienst
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml .Values.networkPolicy.ingestEgressExceptCidrs | nindent 14 }}
+      ports:
+        - port: 443
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "otc.fullname" . }}-test
+  labels:
+    {{- include "otc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "otc.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: test
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "otc.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: server
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+{{- end }}

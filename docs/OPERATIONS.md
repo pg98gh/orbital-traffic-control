@@ -4,7 +4,7 @@
 
 | SLO | Ziel | Messung |
 |---|---|---|
-| Verfügbarkeit Web (`/` liefert 200 mit App-Shell) | 99,9 % / 30 Tage | externer Uptime-Check, 1-min-Intervall, mehrere Regionen |
+| Verfügbarkeit Web (`/` liefert 200 mit App-Shell) | 99,9 % / 30 Tage | externer Uptime-Check, 1-min-Intervall, mehrere Regionen (Single-VPS: realistisch nur mit CDN-Stufe 2 erreichbar, ADR-004) |
 | Verfügbarkeit API (`/api/manifest` 200, gültiges JSON) | 99,9 % / 30 Tage | externer Uptime-Check |
 | Datenfrische (`current.createdAt` jünger als 6 h) | 99 % der Zeit | Frische-Check auf Manifest |
 | Fehlerbudget | 43 min/Monat | aus obigen Checks |
@@ -17,8 +17,23 @@ Ist das Fehlerbudget aufgebraucht: keine neuen Features, nur Stabilität, bis es
 { "status": "ok|degraded|down", "snapshotAgeMinutes": 74, "lastIngest": { "at": "…", "result": "ok|skipped|failed", "reason": "…" }, "version": "v1.4.2" }
 ```
 
-- `degraded` ab 6 h Datenalter, `down` ab 48 h
+- `degraded` ab 6 h Datenalter, `down` ab 48 h (dann HTTP 503, damit externe Checks anschlagen)
 - Enthält keine Secrets, keine internen Pfade, keine Nutzerdaten
+
+## Metriken (Port 9090, nur clusterintern)
+
+| Metrik | Bedeutung |
+|---|---|
+| `otc_snapshot_age_seconds` | Alter des aktuellen Snapshots |
+| `otc_snapshot_objects` | Objekte im aktuellen Snapshot |
+| `otc_last_ingest_ok`, `otc_last_ingest_timestamp_seconds` | Ergebnis/Zeitpunkt des letzten Ingest-Laufs |
+| `otc_ingest_halted` | 1 = Ingest nach 301/403/404 angehalten (RB-1) |
+| `otc_http_requests_total`, `otc_http_request_duration_seconds` | Anfragen nach Route-Vorlage und Status (ohne IP/Query) |
+| `otc_csp_reports_total{directive}`, `otc_rate_limited_total` | CSP-Verletzungen, Rate-Limit-Treffer |
+
+Mit dem Prometheus Operator: `metrics.serviceMonitor.enabled=true` und `metrics.prometheusRule.enabled=true` (Alarme unten,
+jeweils mit Runbook-Verweis). Zusätzlich **externer** Uptime-/Frische-Check auf `/api/health` (z. B. UptimeRobot, Better Stack,
+CloudWatch Synthetics), weil ein Monitoring im selben Cluster bei Ausfall des VPS mit ausfällt.
 
 ## Alarme
 
@@ -28,59 +43,64 @@ Ist das Fehlerbudget aufgebraucht: keine neuen Features, nur Stabilität, bis es
 | API down | 3 Checks in Folge fehlgeschlagen | hoch |
 | Daten veraltet | Snapshot > 6 h | mittel |
 | Daten sehr veraltet | Snapshot > 24 h | hoch |
-| Ingest-Fehler | Nicht-200 von Quelle, Validierung abgelehnt, R2-Fehler | mittel (sofort, da Quelle evtl. sperrt) |
+| Ingest-Fehler | Nicht-200 von Quelle, Validierung abgelehnt, Speicherfehler | mittel (sofort, da Quelle evtl. sperrt) |
 | CSP-Verletzungen | Anstieg über Grundrauschen | niedrig |
 | Kosten | Hoster-Budget 80 % erreicht | mittel |
 
-Alarmkanal: per Webhook (E-Mail/Chat), Ziel als Secret konfiguriert. Jeder Alarm verweist auf das passende Runbook unten.
+Alarmkanal: per Webhook (E-Mail/Chat), Ziel als Secret konfiguriert (`otc-alert`). Ingest-Fehler sendet der Ingest selbst
+an den Webhook; die übrigen Alarme kommen aus Prometheus/Alertmanager bzw. dem externen Uptime-Check. Jeder Alarm verweist auf das passende Runbook unten.
 
 ## Logging
 
-- Strukturierte JSON-Logs im Worker: `level`, `event`, `durationMs`, `objectCount`, `sourceStatus`, `snapshotHash`
+- Strukturierte JSON-Logs (stdout/stderr der Pods): `level`, `event`, `durationMs`, `objectCount`, `sourceStatus`, `snapshotHash`
+- Abruf: `kubectl -n otc logs deploy/otc-server`, `kubectl -n otc logs job/<job>`; Aufbewahrung durch k3s/containerd-Logrotation
 - Keine IP-Adressen, keine User-Agents, keine Query-Strings mit Nutzerdaten
-- Ingest-Ergebnis jedes Laufs zusätzlich als kleine Datei in R2 (`ingest-log/YYYY-MM-DD.jsonl`, 30 Tage aufbewahren)
+- Ingest-Ergebnis jedes Laufs zusätzlich im Datenvolume (`ingest-log/YYYY-MM-DD.jsonl`, 30 Tage aufbewahren)
+- Traefik-Access-Logs sind deaktiviert (keine IP-Adressen)
 
 ## Runbooks
 
 ### RB-1: Daten veraltet / Ingest schlägt fehl
 1. `/api/health` → `lastIngest.reason` lesen
-2. **Quelle antwortet 403:** sofort Ingest stoppen (Kill-Switch). Wahrscheinlich Rate-Limit oder Sperre. Usage-Policy der Quelle erneut lesen, Abrufmuster prüfen, erst nach Klärung wieder einschalten. **Nicht** durch häufigere Versuche „reparieren“.
-3. **Quelle antwortet 301/404:** URL hat sich geändert. Aktuelle Doku der Quelle lesen, Konfiguration anpassen, PR.
+2. **Quelle antwortet 403:** Der Ingest hält sich automatisch an (`otc_ingest_halted=1`), zusätzlich Kill-Switch setzen (`deploy/scripts/otc-ops.sh otc otc kill-switch on`). Wahrscheinlich Rate-Limit oder Sperre. Usage-Policy der Quelle erneut lesen, Abrufmuster prüfen, erst nach Klärung mit `clear-halt` und `kill-switch off` wieder einschalten. **Nicht** durch häufigere Versuche „reparieren“.
+3. **Quelle antwortet 301/404:** URL hat sich geändert (Ingest ist automatisch angehalten). Aktuelle Doku der Quelle lesen, `ingest.sourceUrlTemplate`/`ingest.groups` anpassen, PR, danach `clear-halt`.
 4. **Quelle 50x:** abwarten, Ingest versucht es im nächsten Lauf.
 5. **Validierung lehnt ab:** Fixture aus der abgelehnten Antwort erzeugen, analysieren (Formatänderung?), Schema anpassen per PR mit Test.
-6. **R2-Fehler:** Status des Hosters prüfen; App läuft mit letztem Snapshot weiter.
+6. **Speicherfehler (Volume voll/defekt):** `kubectl -n otc get pvc`, Events prüfen; App läuft mit letztem Snapshot weiter. Notfalls PVC vergrößern (`persistence.size`) bzw. neu anlegen – der nächste Ingest-Lauf stellt die Daten wieder her.
 7. Nutzer sehen automatisch das Datenalter-Banner. Keine manuellen Eingriffe am Frontend nötig.
 
 ### RB-2: Web nicht erreichbar
-1. Hoster-Statusseite prüfen
-2. Letztes Deployment prüfen; falls zeitlich korreliert → Rollback Web (DEPLOYMENT.md)
-3. DNS/TLS prüfen (Zertifikat, Records)
-4. Bei Hoster-Großstörung: abwarten oder (falls eingerichtet) DNS-Failover auf Spiegel
+1. AWS Health Dashboard / Instanzstatus prüfen (Status Checks, CPU-Credits bei t4g)
+2. `kubectl -n otc get pods,ingress,certificate`; `kubectl -n kube-system get pods` (Traefik)
+3. Letztes Deployment prüfen (`helm history otc -n otc`); falls zeitlich korreliert → `helm rollback` (DEPLOYMENT.md)
+4. DNS/TLS prüfen (Zertifikat: `kubectl -n otc describe certificate`, Records, Elastic IP zugeordnet?)
+5. Instanz nicht erreichbar: Neustart über die AWS-Konsole; bei Hardwaredefekt Instanz aus AMI/Snapshot neu aufsetzen (cloud-init + Helm), Daten stellt der Ingest wieder her
+6. Bei Großstörung: abwarten oder (falls eingerichtet) DNS-Failover auf Spiegel
 
 ### RB-3: Fehlerhafte Daten veröffentlicht (z. B. Objekte an falscher Stelle)
-1. Daten-Rollback: Manifest auf `previous.hash` (`pnpm ops:rollback-data --env production`, nur mit Freigabe)
+1. Daten-Rollback: Manifest auf `previous.hash` (`deploy/scripts/otc-ops.sh otc otc rollback-data`, Production nur mit Freigabe)
 2. Ingest anhalten
 3. Ursache analysieren, Validierung um einen Test für genau diesen Fall erweitern, dann Ingest wieder einschalten
 
 ### RB-4: Sicherheitsvorfall (z. B. Token geleakt)
-1. Betroffenes Token sofort beim Hoster widerrufen (Mensch)
-2. Audit-Log des Hosters prüfen: Was wurde mit dem Token getan?
+1. Betroffenes Token sofort widerrufen (Mensch): ServiceAccount-Token-Secret löschen/neu erzeugen, GitHub-Secret ersetzen
+2. Kubernetes-Audit-Log prüfen (`/var/lib/rancher/k3s/server/logs/audit.log`), AWS CloudTrail: Was wurde mit dem Token getan?
 3. Letzte Deployments mit bekannten Git-SHAs vergleichen; bei Zweifel aus sauberem Commit neu deployen
 4. Neues Token mit minimalem Scope anlegen, in GitHub Environment hinterlegen
 5. Ursache beheben (wie wurde es geleakt?), Postmortem schreiben
 
 ### RB-5: Kosten- oder Lastspitze
 1. Cache-Hit-Rate prüfen. Ist `/api/manifest` oder ein Snapshot versehentlich nicht cachebar?
-2. Rate-Limit-Regel prüfen und ggf. verschärfen
-3. Auffällige Anfragemuster (Bots) per Firewall-Regel drosseln
+2. Rate-Limit prüfen und ggf. verschärfen (`ingress.traefikRateLimit`, `server.config.rateLimitPerMinute`), `otc_rate_limited_total` beobachten
+3. Auffällige Anfragemuster (Bots) per Security Group/AWS WAF (mit CloudFront) drosseln; bei anhaltender Last CDN-Stufe 2 (ADR-004)
 
 ## Wartungskalender
 
 | Intervall | Aufgabe |
 |---|---|
-| wöchentlich | Renovate-PRs prüfen und mergen |
+| wöchentlich | Dependabot-PRs prüfen und mergen; `unattended-upgrades`-Log prüfen |
 | monatlich | SLO-Bericht, Fehlerbudget, CSP-Reports durchsehen |
-| quartalsweise | Rollback-Übung, Lasttest, Nutzungsbedingungen aller Datenquellen erneut prüfen, Token rotieren |
+| quartalsweise | Rollback-Übung, Lasttest, Nutzungsbedingungen aller Datenquellen erneut prüfen, Deploy-Token rotieren, k3s-Patch-Update |
 | jährlich | Lizenzen, Impressum/Datenschutz prüfen, Bedrohungsmodell aktualisieren |
 
 ## Postmortems

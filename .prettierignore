@@ -1,0 +1,13 @@
+pnpm-lock.yaml
+dist/
+coverage/
+node_modules/
+apps/web/public/cesium/
+apps/web/public/fallback/
+deploy/helm/**/templates/
+*.md
+apps/ingest/test/fixtures/
+packages/orbit-core/test/fixtures/
+.data/
+playwright-report/
+test-results/

@@ -1,0 +1,120 @@
+#cloud-config
+# Bootstrap eines AWS-VPS (EC2 oder Lightsail, Ubuntu 24.04 LTS) als Single-Node-k3s für OTC.
+# Installiert: Sicherheitsupdates, k3s (gepinnt), Helm (gepinnt), cert-manager (gepinnt).
+# Die App selbst wird danach per Helm (lokal oder aus GitHub Actions) installiert – siehe README.md.
+#
+# Vor Verwendung prüfen/anpassen: K3S_VERSION, HELM_VERSION, CERT_MANAGER_VERSION, ACME_EMAIL.
+
+package_update: true
+package_upgrade: true
+packages:
+  - unattended-upgrades
+  - jq
+  - curl
+  - apparmor
+  - apparmor-utils
+
+write_files:
+  - path: /etc/sysctl.d/90-otc.conf
+    content: |
+      net.ipv4.conf.all.rp_filter = 1
+      net.ipv4.conf.all.accept_redirects = 0
+      net.ipv4.conf.all.send_redirects = 0
+      kernel.kptr_restrict = 2
+      vm.overcommit_memory = 1
+      kernel.panic = 10
+      kernel.panic_on_oops = 1
+  - path: /etc/rancher/k3s/config.yaml
+    permissions: '0600'
+    content: |
+      write-kubeconfig-mode: "0600"
+      secrets-encryption: true
+      # Kubernetes-API nur lokal/über SSH-Tunnel; Port 6443 NICHT in der Security Group öffnen
+      tls-san: []
+      kube-apiserver-arg:
+        - "audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log"
+        - "audit-log-maxage=30"
+        - "audit-log-maxbackup=10"
+        - "audit-log-maxsize=100"
+      kubelet-arg:
+        - "max-pods=60"
+  - path: /var/lib/rancher/k3s/server/manifests/traefik-config.yaml
+    content: |
+      # Traefik (k3s-Standard): HTTP→HTTPS, aktuelle TLS-Version, Client-IP für das Rate-Limit
+      apiVersion: helm.cattle.io/v1
+      kind: HelmChartConfig
+      metadata:
+        name: traefik
+        namespace: kube-system
+      spec:
+        valuesContent: |-
+          ports:
+            web:
+              redirections:
+                entryPoint:
+                  to: websecure
+                  scheme: https
+                  permanent: true
+          service:
+            spec:
+              externalTrafficPolicy: Local
+          logs:
+            access:
+              enabled: false
+  - path: /root/otc-bootstrap.sh
+    permissions: '0700'
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      K3S_VERSION="v1.36.6+k3s1"
+      HELM_VERSION="v4.3.1"
+      CERT_MANAGER_VERSION="v1.21.3"
+      ACME_EMAIL="ops@example.com"   # ANPASSEN: Kontakt für Let's Encrypt (Funktionspostfach)
+
+      sysctl --system >/dev/null
+      mkdir -p /var/lib/rancher/k3s/server/logs
+
+      # k3s (gepinnte Version, offizielles Installationsskript)
+      curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="$K3S_VERSION" sh -s - server
+      export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+      until kubectl get nodes >/dev/null 2>&1; do sleep 3; done
+
+      # Helm (gepinnt, Prüfsumme gegen die offizielle .sha256sum-Datei)
+      ARCH=$(dpkg --print-architecture)
+      cd /tmp
+      curl -fsSLO "https://get.helm.sh/helm-${HELM_VERSION}-linux-${ARCH}.tar.gz"
+      curl -fsSLO "https://get.helm.sh/helm-${HELM_VERSION}-linux-${ARCH}.tar.gz.sha256sum"
+      sha256sum -c "helm-${HELM_VERSION}-linux-${ARCH}.tar.gz.sha256sum"
+      tar xzf "helm-${HELM_VERSION}-linux-${ARCH}.tar.gz"
+      install -m 0755 "linux-${ARCH}/helm" /usr/local/bin/helm
+
+      # cert-manager (gepinnt)
+      helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
+        --version "$CERT_MANAGER_VERSION" --namespace cert-manager --create-namespace \
+        --set crds.enabled=true --wait
+
+      # Let's-Encrypt-ClusterIssuer (HTTP-01 über Traefik)
+      cat <<YAML | kubectl apply -f -
+      apiVersion: cert-manager.io/v1
+      kind: ClusterIssuer
+      metadata:
+        name: letsencrypt-prod
+      spec:
+        acme:
+          server: https://acme-v02.api.letsencrypt.org/directory
+          email: ${ACME_EMAIL}
+          privateKeySecretRef:
+            name: letsencrypt-prod-account
+          solvers:
+            - http01:
+                ingress:
+                  ingressClassName: traefik
+      YAML
+
+      kubectl create namespace otc --dry-run=client -o yaml | kubectl apply -f -
+      kubectl create namespace otc-staging --dry-run=client -o yaml | kubectl apply -f -
+      echo "Bootstrap abgeschlossen."
+
+runcmd:
+  - [systemctl, enable, --now, unattended-upgrades]
+  - [bash, /root/otc-bootstrap.sh]

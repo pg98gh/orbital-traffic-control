@@ -1,0 +1,14 @@
+{{- if and .Values.ingress.enabled .Values.ingress.traefikRateLimit.enabled }}
+# Rate-Limit am Ingress (Traefik, z. B. k3s). Ergänzt das Limit im Server (Defense in Depth).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ include "otc.fullname" . }}-ratelimit
+  labels:
+    {{- include "otc.labels" . | nindent 4 }}
+spec:
+  rateLimit:
+    average: {{ .Values.ingress.traefikRateLimit.average }}
+    burst: {{ .Values.ingress.traefikRateLimit.burst }}
+    period: 1s
+{{- end }}

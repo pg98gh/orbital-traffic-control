@@ -16,7 +16,7 @@
 
 ## Content Security Policy
 
-Ziel-Policy (in `apps/web/public/_headers` für Cloudflare Pages):
+Ziel-Policy (gesetzt vom Server für jede Antwort: `apps/server/src/headers.ts`; ursprünglich `_headers` für Cloudflare Pages, siehe ADR-004):
 
 ```
 default-src 'self';
@@ -31,6 +31,7 @@ base-uri 'none';
 frame-ancestors 'none';
 form-action 'none';
 upgrade-insecure-requests;
+report-uri /api/csp-report;
 report-to csp-endpoint
 ```
 
@@ -54,20 +55,20 @@ Cross-Origin-Resource-Policy: same-origin
 
 ## Secrets
 
-- Einzige Secrets: Cloudflare-API-Token für CI (Scope: nur Pages + Workers + R2 des Projekts) und ggf. Alarm-Webhook
-- Gespeichert ausschließlich als **GitHub Environment Secrets** (`staging`, `production`) bzw. Worker-Secrets per `wrangler secret`
+- Einzige Secrets: Kubeconfig eines minimal berechtigten ServiceAccounts pro Umgebung für CI (`deploy/aws/deployer-rbac.yaml`, nur ein Namespace) und der Alarm-Webhook
+- Gespeichert ausschließlich als **GitHub Environment Secrets** (`staging`, `production`) bzw. als Kubernetes-Secret (`otc-alert`, vom Menschen angelegt; k3s mit `secrets-encryption`)
 - Niemals in `.env`-Dateien im Repo, niemals in Logs, niemals im Frontend-Bundle
 - CI prüft das Bundle auf Token-Muster (gitleaks über `dist/`)
 - Claude Code liest, erstellt oder rotiert Secrets nie selbst. Es gibt nur an, welches Secret mit welchem Scope nötig ist
 
-## API-Härtung (`apps/ingest`)
+## API-Härtung (`apps/server`)
 
 - Nur `GET` und `HEAD` erlaubt; alles andere → 405
-- Pfad-Parameter (Hash) gegen Regex `^[a-f0-9]{64}$` prüfen, sonst 400; kein Durchreichen von Nutzereingaben an R2-Keys ohne Prüfung
+- Pfad-Parameter (Hash) gegen Regex `^[a-f0-9]{64}$` prüfen, sonst 400; kein Durchreichen von Nutzereingaben an Speicherschlüssel ohne Prüfung (zusätzlich Schlüssel-Whitelist in `FsStorage`)
 - CORS: nur eigene Origins; keine Wildcard
-- Rate Limiting (Cloudflare-Regel) auf `/api/*` pro IP, großzügig genug für normale Nutzung
+- Rate Limiting auf `/api/*` pro IP: Traefik-Middleware am Ingress plus Token-Bucket im Server (nur im Arbeitsspeicher, IPs werden nie geloggt)
 - Fehlerantworten ohne Stacktraces oder interne Pfade
-- `scheduled()`-Handler ist nicht über HTTP auslösbar
+- Der Ingest läuft als eigener Job ohne HTTP-Schnittstelle und ist von außen nicht auslösbar
 
 ## Datenschutz (DSGVO)
 
@@ -97,6 +98,23 @@ Cross-Origin-Resource-Policy: same-origin
 - `SECURITY.md` im Repo-Root (Kurzfassung) mit Kontaktweg für Sicherheitsmeldungen
 - `/.well-known/security.txt` ausliefern
 
+## Container & Kubernetes
+
+- Image distroless, ohne Shell und Paketmanager, Basis-Images per Digest gepinnt, Trivy-Scan in CI
+- Pods: `runAsNonRoot`, UID 65532, `readOnlyRootFilesystem`, alle Capabilities entfernt, `seccompProfile: RuntimeDefault`, kein ServiceAccount-Token
+- Server mountet das Datenvolume read-only; nur der Ingest schreibt
+- NetworkPolicies: default deny; Server nur vom Ingress-Controller (Metriken nur aus dem Monitoring-Namespace), kein Egress;
+  Ingest nur DNS + HTTPS ins Internet, private Netze und der Cloud-Metadatendienst (169.254.0.0/16) sind gesperrt
+- AWS: IMDSv2 erzwungen (Hop-Limit 1), Kubernetes-API (6443) nicht öffentlich, verschlüsseltes EBS-Volume
+
 ## Ausnahmen
 
 _(Jede Abweichung von dieser Datei hier mit Datum, Grund, Umfang und Freigabe eintragen.)_
+
+| Nr. | Datum | Abweichung | Grund / Umfang | Freigabe |
+|---|---|---|---|---|
+| A-1 | 2026-11-10 | `POST /api/csp-report` (sonst nur GET/HEAD) | CSP-Reports werden vom Browser per POST gesendet (Phase 7). Körper ≤ 16 KB, nur Direktive wird gezählt/geloggt, keine IP/UA/URL (ADR-009) | ausstehend (Mensch) |
+| A-2 | 2026-11-10 | CSP enthält zusätzlich `report-uri /api/csp-report` | Firefox unterstützt `report-to` nicht; `report-uri` ist das Minimum für Reports aus allen Browsern. Keine Lockerung der Policy | ausstehend (Mensch) |
+| A-3 | 2026-11-10 | Zusätzlicher Header `X-Frame-Options: DENY` | Schutz für Altbrowser ohne `frame-ancestors`; verschärft nur | – |
+| A-4 | 2026-11-10 | Patch an `@cesium/engine` (ADR-006) | Entfernt Inline-Styles/`<style>`-Injektion und den mitgelieferten Ion-Token, damit die CSP **ohne** `'unsafe-inline'` gilt. gitleaks-Allowlist nur für die Patch-Datei (`.gitleaks.toml`) | ausstehend (Mensch) |
+| A-5 | 2026-11-10 | Lizenzen `(MIT AND Zlib)` (pako) und `0BSD` (tslib) | Transitive Abhängigkeiten von CesiumJS; beide permissiv. Liste: `scripts/license-exceptions.json` (CI warnt, bis `approvedBy` gesetzt ist) | ausstehend (Mensch) |

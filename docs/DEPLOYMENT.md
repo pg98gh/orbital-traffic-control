@@ -1,60 +1,82 @@
 # Deployment & Hochverfügbarkeit
 
-## Warum diese Architektur hochverfügbar ist
+> Betriebsvariante seit ADR-004: **Kubernetes (k3s) auf einem AWS-VPS, Installation per Helm-Chart**
+> (`deploy/helm/otc`). Schritt-für-Schritt-Anleitung für den Server: [`deploy/aws/README.md`](../deploy/aws/README.md).
 
-- **Kein Ursprungsserver:** Web (Cloudflare Pages) und API (Worker) laufen auf dem globalen Edge-Netz; es gibt keinen einzelnen Server, der ausfallen kann.
-- **Inhaltsadressierte Snapshots:** immutable, unbegrenzt cachebar; selbst bei R2-Störung liefert der Edge-Cache weiter.
+## Bausteine
+
+| Baustein | Umsetzung |
+|---|---|
+| Container-Image | `ghcr.io/pg98gh/orbital-traffic-control` – distroless, non-root (UID 65532), read-only Root-FS, `linux/amd64` + `linux/arm64`, SBOM + Build-Provenance-Attestierung |
+| Web + API | Deployment `<release>-server`, ≥ 2 Replikas, RollingUpdate `maxUnavailable: 0`, PodDisruptionBudget, optional HPA |
+| Ingest | CronJob `<release>-ingest` (`17 */2 * * *`, UTC), `concurrencyPolicy: Forbid`, `backoffLimit: 0`; erster Lauf als Helm-Hook nach `install` |
+| Speicher | PVC `<release>-data` (k3s: `local-path`), bleibt bei `helm uninstall` erhalten |
+| Ingress/TLS | Traefik (k3s-Standard) + cert-manager (Let's Encrypt, HTTP-01), HTTP→HTTPS-Redirect, Rate-Limit-Middleware |
+| Isolation | NetworkPolicies (default deny; Server nur vom Ingress-Controller, Ingest nur HTTPS ins Internet, nie in private Netze/IMDS) |
+| Monitoring | `/metrics` (Port 9090, clusterintern), optional ServiceMonitor + PrometheusRule (Alarme aus OPERATIONS.md) |
+
+## Warum die Architektur trotzdem robust ist
+
+- **Inhaltsadressierte Snapshots:** immutable, ein Jahr cachebar (`Cache-Control: immutable`, ETag); neue Daten = neue URL.
 - **Entkopplung:** Fällt der Ingest aus, läuft die App mit dem letzten Snapshot weiter. Positionen bleiben über Tage brauchbar genau.
-- **Client-Fallbacks:** vorheriger Snapshot → Service-Worker-Cache → gebündelter Fallback (ARCHITECTURE.md).
-- **Atomare Deploys:** Pages schaltet erst um, wenn der Upload vollständig ist; jede Version bleibt abrufbar und ist mit einem Klick wiederherstellbar.
+- **Client-Fallbacks:** vorheriger Snapshot → Service-Worker-Cache → mitgelieferter Fallback (ARCHITECTURE.md).
+- **Zero-Downtime-Rollouts:** neue Pods müssen `readyz` bestehen, bevor alte entfernt werden; `helm upgrade --atomic` rollt bei Fehlschlag automatisch zurück.
 
-Restrisiko: Ausfall des Hosters selbst bzw. des DNS. Optionale Stufe 2 (nur nach ADR + Freigabe): statischer Spiegel bei zweitem Anbieter mit DNS-Failover.
+**Restrisiko (ehrlich):** Ein einzelner VPS ist ein Single Point of Failure (Hardware, AZ, Kernel-Update-Neustart).
+Stufe 2 (nur nach ADR + Freigabe): CDN (z. B. CloudFront) vor der Instanz – liefert gecachte Assets/Snapshots bei
+Ausfall des Ursprungs weiter (`stale-if-error`) – und/oder ein zweiter Node mit RWX-Speicher (EFS).
 
 ## Umgebungen
 
-| Umgebung | Auslöser | URL | Daten |
+| Umgebung | Auslöser | Ziel | Daten |
 |---|---|---|---|
-| Lokal | `pnpm dev` / `pnpm dev:ingest` | localhost | Fixtures, lokales R2 (wrangler) |
-| Preview | jeder PR | automatische Pages-Preview-URL | Staging-Snapshot (nur lesend) |
-| Staging | Merge auf `main` | `staging.<domain>` | eigener R2-Bucket, eigener Ingest-Cron |
-| Production | Git-Tag `v*` + manuelle Freigabe | `<domain>` | eigener R2-Bucket, eigener Ingest-Cron |
+| Lokal | `pnpm dev` + `pnpm dev:server` + `pnpm dev:ingest` | localhost | synthetische Fixtures (`.data/`) |
+| PR | jeder Pull Request | – (CI: Build, E2E auf allen Browsern, Image-Smoke-Test, Helm-Validierung) | Fixtures |
+| Staging | Push auf `master` | Namespace `otc-staging`, `staging.<domain>` | eigenes Volume, eigener Ingest (alle 12 h) |
+| Production | Git-Tag `v*` + manuelle Freigabe | Namespace `otc`, `<domain>` | eigenes Volume, Ingest alle 2 h |
 
-- Staging und Production teilen **keine** Ressourcen (eigene Buckets, eigene Worker, eigene Secrets).
-- Staging-Ingest läuft seltener (z. B. alle 12 h), um die Datenquelle nicht doppelt zu belasten.
-- Preview-Deploys sind mit `X-Robots-Tag: noindex` ausgeliefert.
+- Staging und Production teilen **keine** Volumes, Secrets oder Releases. Auf einem gemeinsamen VPS teilen sie jedoch Node und
+  Ingress-Controller; strikte Trennung erfordert eine zweite Instanz (siehe deploy/aws/README.md).
+- Staging liefert `X-Robots-Tag: noindex` und die CSP zunächst als `Report-Only` (`values-staging.yaml`).
+- Preview-Deployments pro PR sind in dieser Variante nicht vorgesehen; der PR-Check deckt Build, E2E und Image ab.
 
 ## Konfiguration
 
-- `apps/ingest/wrangler.toml` mit `[env.staging]` und `[env.production]`; Bucket-Namen, Routen und Cron pro Umgebung
-- Keine Secrets in `wrangler.toml`
-- Build-Zeit-Variablen fürs Frontend nur nicht-geheime Werte (z. B. `VITE_API_BASE`, `VITE_ENV`), alle mit `VITE_`-Präfix und dokumentiert
+- `deploy/helm/otc/values.yaml` (dokumentierte Standardwerte, per `values.schema.json` validiert)
+- `deploy/helm/values-production.yaml`, `deploy/helm/values-staging.yaml` (Umgebungen; Staging wird zusätzlich zu Production angegeben)
+- **Keine Secrets in Values-Dateien.** Einziges Laufzeit-Secret: Alarm-Webhook als Kubernetes-Secret `otc-alert` (vom Menschen angelegt, `ingest.alertWebhook.existingSecret`).
+- Build-Zeit-Variablen fürs Frontend: nur `APP_VERSION` (nicht geheim).
 
-## CI/CD-Pipelines (GitHub Actions)
+## CI/CD-Pipelines (GitHub Actions, Actions per SHA gepinnt)
 
-### `ci.yml` (jeder PR und Push)
-1. Checkout, Node aus `.nvmrc`, pnpm mit Cache
-2. `pnpm install --frozen-lockfile`
-3. lint → typecheck → test (mit Coverage-Schwelle) → build → size
-4. Playwright E2E gegen den Build (alle Browser + Mobile-Profile)
-5. gitleaks über Repo und `dist/`, `pnpm audit --prod`, Lizenzprüfung
-6. Preview-Deploy (Pages) und Link als PR-Kommentar
+### `ci.yml` (jeder PR, Push auf `master`, auch als Baustein der anderen Workflows)
+1. `pnpm install --frozen-lockfile` → lint → typecheck → test (Coverage-Schwellen, ohne Netzwerk) → build → size
+2. `pnpm audit --prod --audit-level high`, Lizenzprüfung (`scripts/license-check.mjs`), gitleaks über Historie und alle `dist/`
+3. Playwright-E2E: chromium, firefox, webkit, Pixel 7, iPhone 14, iPad
+4. Helm: `lint --strict` (Standard-, Voll- und Umgebungs-Values) + kubeconform gegen die Kubernetes-Schemas
+5. Image: Build, Smoke-Test des Containers (read-only, ohne Capabilities), Trivy-Scan (HIGH/CRITICAL blockieren)
 
-### `deploy-staging.yml` (Merge auf `main`)
-1. Alles aus `ci.yml`
-2. Worker deployen (`wrangler deploy --env staging`)
-3. Pages deployen (Staging-Branch)
-4. Smoke-Test gegen Staging: `/`, `/api/health`, `/api/manifest`, Snapshot-Hash prüfen, Security-Header prüfen
+### `deploy-staging.yml` (Push auf `master`)
+1. `ci.yml`
+2. Multi-Arch-Image `sha-<commit>` nach GHCR, SBOM + Provenance
+3. `helm upgrade --install --atomic` in `otc-staging` mit Image-**Digest**
+4. Smoke-Test (`scripts/smoke.mjs`): `/`, `/api/health`, `/api/manifest`, Snapshot-Hash, Security-Header
 
 ### `release.yml` (Tag `v*`)
-1. Environment `production` mit **Required Reviewers** (Mensch muss freigeben)
-2. Fallback-Snapshot aus aktuellem Production-Manifest in den Build einbetten
-3. Worker zuerst deployen (abwärtskompatibel!), dann Pages
-4. Smoke-Test gegen Production; bei Fehlschlag automatischer Rollback (siehe unten) und Alarm
-5. GitHub Release mit Changelog anlegen
+1. `ci.yml`
+2. Fallback-Snapshot aus dem aktuellen Production-Manifest einbetten (ADR-008)
+3. Image `vX.Y.Z` + Helm-Chart (OCI, `ghcr.io/pg98gh/charts/otc`)
+4. Environment `production` mit **Required Reviewers** (Mensch gibt frei)
+5. `helm upgrade --install --atomic` mit Image-Digest, danach Smoke-Test; schlägt er fehl: `helm rollback` + Pipeline rot
+6. GitHub Release mit generierten Release-Notes
+
+Benötigte Einstellungen (vom Menschen): Environments `staging`/`production` mit Secret `KUBECONFIG_B64` (ServiceAccount aus
+`deploy/aws/deployer-rbac.yaml`, nur ein Namespace) und Variablen `STAGING_URL`, `STAGING_HOST`, `PRODUCTION_URL`, `PRODUCTION_HOST`.
 
 ## Regeln für sichere Releases
 
-- **Abwärtskompatibilität:** Worker und Web werden nacheinander deployt. Eine neue API muss die alte Web-Version weiter bedienen; ein neues Web muss mit der alten API zurechtkommen (Manifest-`schemaVersion` prüfen).
+- **Abwärtskompatibilität:** Server und Web stecken im selben Image und werden gemeinsam ausgerollt. Während des Rollouts
+  laufen alte und neue Pods parallel; Clients mit alter App-Version laden weiterhin gecachte Assets. Manifest-`schemaVersion` bleibt die Vertragsgrenze.
 - Schema-Änderungen am Snapshot: neue `schemaVersion`, Ingest schreibt eine Übergangszeit lang beide Formate.
 - Kein Deploy freitags nachmittags oder vor Feiertagen ohne Bereitschaft.
 - Jeder Release hat einen Changelog-Eintrag und ein getestetes Rollback.
@@ -63,30 +85,32 @@ Restrisiko: Ausfall des Hosters selbst bzw. des DNS. Optionale Stufe 2 (nur nach
 
 | Teil | Vorgehen | Ziel-Dauer |
 |---|---|---|
-| Web | Vorheriges Pages-Deployment als Production markieren (Dashboard oder API) | < 2 min |
-| Worker | `wrangler rollback --env production` auf vorherige Version | < 2 min |
-| Daten | Manifest auf `previous.hash` zurücksetzen (Script `pnpm ops:rollback-data`) | < 2 min |
-| Ingest anhalten | Cron in `wrangler.toml` deaktivieren und deployen oder Kill-Switch-Variable | < 5 min |
+| App (Web + API) | `helm rollback otc <revision> -n otc --wait` (`helm history otc -n otc` zeigt Revisionen) | < 2 min |
+| Daten | `deploy/scripts/otc-ops.sh otc otc rollback-data` (Manifest → `previous`, umkehrbar) | < 2 min |
+| Ingest anhalten | `deploy/scripts/otc-ops.sh otc otc kill-switch on`, dauerhaft `ingest.suspend: true` | < 1 min |
+| Ingest-Halt aufheben (nach Klärung) | `deploy/scripts/otc-ops.sh otc otc clear-halt` | < 2 min |
 
-- Alle Rollback-Wege vor Go-Live einmal auf Staging üben und Datum hier eintragen.
+- Alle Rollback-Wege vor Go-Live einmal auf Staging üben und unten eintragen.
 - Claude Code führt Production-Rollbacks nur nach Freigabe aus; Staging-Rollbacks darf es selbst durchführen.
 
 ## Domain & TLS
 
-- DNS beim Hoster, DNSSEC aktiviert
-- TLS automatisch durch den Hoster; minimale TLS-Version 1.2, besser 1.3
+- DNS beim Anbieter (z. B. Route 53), DNSSEC aktiviert
+- TLS durch cert-manager/Let's Encrypt; Traefik-Standard ist TLS ≥ 1.2
 - `www` → Apex per 301
-- CAA-Record auf die genutzte Zertifizierungsstelle
+- CAA-Record `0 issue "letsencrypt.org"`
+- HSTS ohne `preload`, bis ein Mensch es freigibt (`server.config.hstsPreload`)
 
 ## Go-Live-Checkliste
 
 - [ ] Alle Phasen aus BUILD_PLAN.md abgenommen
-- [ ] CSP scharf geschaltet, keine offenen Reports
-- [ ] Monitoring und Alarme aktiv und getestet (Test-Alarm empfangen)
-- [ ] Rollback für Web, Worker, Daten geübt
-- [ ] Impressum, Datenschutzerklärung, Attribution online und von Mensch geprüft
-- [ ] Datenquellen-Nutzungsregeln erneut gegen die aktuelle Policy geprüft
-- [ ] Budget-/Kostenalarme beim Hoster eingerichtet
+- [ ] CelesTrak-URL-Parameter und Gruppennamen gegen die aktuelle Dokumentation geprüft (`ingest.sourceUrlTemplate`, `ingest.groups`)
+- [ ] CSP auf Staging als Report-Only beobachtet, dann scharf geschaltet, keine offenen Reports
+- [ ] Monitoring und Alarme aktiv und getestet (Test-Alarm empfangen), externer Uptime-Check eingerichtet
+- [ ] Rollback für App, Daten und Ingest geübt
+- [ ] Impressum, Datenschutzerklärung, Attribution online und von Mensch geprüft (Entwürfe: `docs/legal/`)
+- [ ] Lizenz-Ausnahmen (`scripts/license-exceptions.json`) von einem Menschen freigegeben
+- [ ] AWS-Budget-Alarm (80 %) eingerichtet; IMDSv2 erzwungen; Security Group nur 80/443 (+22 eingeschränkt)
 - [ ] Mensch hat Go-Live freigegeben
 
 ## Protokoll Rollback-Übungen

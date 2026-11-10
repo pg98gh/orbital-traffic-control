@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Unit | Vitest | `orbit-core`, `schema`, Ingest-Logik | jeder Commit |
 | Contract | Vitest + Fixtures | Ingest gegen echte und kaputte Quelldaten | jeder Commit |
-| Integration | Vitest + Miniflare/wrangler | Worker-Endpunkte, R2-Schreibreihenfolge | jeder PR |
+| Integration | Vitest (echter HTTP-Server auf Zufallsport) | Server-Endpunkte, Header, Schreibreihenfolge im Speicher | jeder PR |
 | E2E | Playwright | Nutzerflüsse auf allen Browsern/Geräten | jeder PR |
 | Visuell | Playwright-Screenshots | 2D-Fallback, Panels, Dark/Light | jeder PR (nur bei UI-Änderungen blockierend) |
 | Performance | Playwright + Tracing, Lighthouse CI | fps, Heap, Ladezeiten | nightly + vor Release |
@@ -38,7 +38,7 @@ Fixtures in `apps/ingest/test/fixtures/`:
 | HTTP 403 / 404 / 301 / 503 | kein Retry, Abbruch, Alarm |
 | Timeout | max. 2 Retries mit Backoff, dann Abbruch |
 | Überschreitung Größenlimit | Abbruch, Alarm |
-| R2-Schreibfehler mitten im Lauf | altes Manifest bleibt unverändert gültig |
+| Speicher-Schreibfehler mitten im Lauf | altes Manifest bleibt unverändert gültig |
 | Objektname mit `<script>` | wird als Text gespeichert, nicht verändert (Escaping ist Sache der Anzeige) |
 
 Kein Test darf das echte Netzwerk oder CelesTrak aufrufen. CI blockiert ausgehende Anfragen in Unit- und Contract-Tests.
@@ -77,3 +77,13 @@ E2E läuft gegen Fixture-Daten mit fester Simulationszeit (Uhr in Playwright ein
 
 - Flaky Tests werden nicht mit Retries versteckt, sondern behoben oder mit Issue-Link quarantänisiert (max. 7 Tage)
 - Bugfix = zuerst ein Test, der den Bug reproduziert
+
+## Umsetzungsstand (2026-11-10)
+
+- Unit/Contract/Integration: 180+ Vitest-Tests; Coverage `orbit-core` ≈ 99 % Zeilen / 92 % Zweige (Schwellen in `vitest.config.ts`).
+- SGP4: alle 32 Fälle aus `tcppver.out` (Δr < 1 m, Δv < 1 mm/s), Fall 33334 als definierter Fehlerfall.
+- E2E: `e2e/*.spec.ts`, Server mit synthetischen Fixtures (`scripts/e2e-server.mjs`). Lokal verifiziert auf `chromium` und `Pixel 7`;
+  `firefox`, `webkit`, `iPhone 14`, `iPad` laufen in CI.
+- Abweichung: Die Playwright-Uhr wird nicht eingefroren, weil Cesium auf `requestAnimationFrame` angewiesen ist. Reproduzierbarkeit
+  entsteht stattdessen durch Fixtures mit Epoche relativ zum Teststart; Tests prüfen Struktur und Verhalten, keine exakten Zeiten.
+- Offen: ISS-Vergleich gegen eine unabhängige Referenz (< 1 min) und Lighthouse/Performance-/Lasttests (vor Go-Live, Phase 5–7).

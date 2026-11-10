@@ -1,0 +1,19 @@
+# Für CI: alle optionalen Templates rendern
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+ingress:
+  className: traefik
+  certManagerClusterIssuer: letsencrypt-prod
+  traefikRateLimit:
+    enabled: true
+ingest:
+  alertWebhook:
+    value: https://hooks.example.invalid/x
+server:
+  autoscaling:
+    enabled: true
+metrics:
+  serviceMonitor:
+    enabled: true
+  prometheusRule:
+    enabled: true

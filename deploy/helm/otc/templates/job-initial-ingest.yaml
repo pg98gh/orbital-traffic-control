@@ -1,0 +1,26 @@
+{{- if and .Values.ingest.enabled .Values.ingest.runOnInstall }}
+# Erster Ingest direkt nach der Installation. Der Ingest prüft selbst das Mindestintervall
+# (Usage-Policy); bei Upgrades läuft dieser Hook nicht.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "otc.fullname" . }}-ingest-initial
+  labels:
+    {{- include "otc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingest
+  annotations:
+    helm.sh/hook: post-install
+    helm.sh/hook-weight: "5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ .Values.ingest.activeDeadlineSeconds }}
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        {{- include "otc.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: ingest
+    spec:
+      {{- include "otc.ingestPodSpec" . | nindent 6 }}
+{{- end }}

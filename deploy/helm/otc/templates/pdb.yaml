@@ -1,0 +1,14 @@
+{{- if and .Values.server.podDisruptionBudget.enabled (gt (int .Values.server.replicaCount) 1) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "otc.fullname" . }}-server
+  labels:
+    {{- include "otc.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.server.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "otc.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: server
+{{- end }}

@@ -80,3 +80,4 @@ Automatisiert: Playwright mit Chromium, WebKit, Firefox und Geräteprofilen (Pix
 
 - Einstellungen und (Opt-in) Standort in `localStorage`, jeder Zugriff in `try/catch` (privater Modus, blockierter Speicher)
 - URL-Parameter nur für Objektauswahl und Kamera; **niemals Standortkoordinaten in die URL**
+- Cesium-Chunk (lazy, `render/globe3d.ts`): Baseline ≈ 1,0 MB gzip in `apps/web/size-baseline.json`; `pnpm size` blockiert Regressionen > 5 %.

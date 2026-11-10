@@ -1,0 +1,17 @@
+{
+  "name": "@otc/server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "build": "node ../../scripts/bundle-node.mjs src/main.ts dist/main.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "dev": "node ../../scripts/bundle-node.mjs src/main.ts dist/main.js && DATA_DIR=../../.data/store WEB_ROOT=../web/dist PORT=8080 METRICS_PORT=9090 ENVIRONMENT=local NOINDEX=true node dist/main.js"
+  },
+  "dependencies": {
+    "@otc/ingest": "workspace:*",
+    "@otc/schema": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

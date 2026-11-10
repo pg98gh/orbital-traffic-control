@@ -1,0 +1,61 @@
+diff --git a/Source/Core/FeatureDetection.js b/Source/Core/FeatureDetection.js
+index 15106927cb39282f533a0d355fd855322e816f0a..dbf99a3714a486ccb854646fcbd03b71c4cc9f4c 100644
+--- a/Source/Core/FeatureDetection.js
++++ b/Source/Core/FeatureDetection.js
+@@ -165,10 +165,9 @@ let supportsImageRenderingPixelatedResult;
+ function supportsImageRenderingPixelated() {
+   if (!defined(supportsImageRenderingPixelatedResult)) {
+     const canvas = document.createElement("canvas");
+-    canvas.setAttribute(
+-      "style",
+-      "image-rendering: -moz-crisp-edges;" + "image-rendering: pixelated;",
+-    );
++    // OTC-Patch: CSSOM statt style-Attribut (CSP style-src 'self' ohne 'unsafe-inline')
++    canvas.style.imageRendering = "-moz-crisp-edges";
++    canvas.style.imageRendering = "pixelated";
+     //canvas.style.imageRendering will be undefined, null or an empty string on unsupported browsers.
+     const tmp = canvas.style.imageRendering;
+     supportsImageRenderingPixelatedResult = defined(tmp) && tmp !== "";
+diff --git a/Source/Core/Ion.js b/Source/Core/Ion.js
+index 227a877e48955abec7824eb3370475ed53d52f2e..9a301b1de88ca7aceffbdc8a30f11a4371ea296d 100644
+--- a/Source/Core/Ion.js
++++ b/Source/Core/Ion.js
+@@ -3,8 +3,8 @@ import Credit from "./Credit.js";
+ import Resource from "./Resource.js";
+ 
+ let defaultTokenCredit;
+-const defaultAccessToken =
+-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJub25jZSI6IldQb0dGTEdyY2hDejlSMm8iLCJqdGkiOiIxZDlkMWFmZS0wZjY1LTQ2ZGYtOWQ2YS1iNjgxMmZjZTkyM2EiLCJpZCI6MjU5LCJzdWIiOiJDZXNpdW1KUyIsImlzcyI6Imh0dHBzOi8vYXBpLmNlc2l1bS5jb20iLCJhdWQiOiIxLjE0NyBSZWxlYXNlIC0gRGVsZXRlIG9uIEphbnVhcnkgMSwgMjAyNyIsImlhdCI6MTc5MjkwNTEyM30.doKMneDAmgY-6nOogKo5os5i7_xCI_4J3flZv21Uiv4";
++// OTC-Patch: kein mitgelieferter Ion-Evaluierungs-Token (ADR-002, SECURITY.md: keine Tokens im Frontend)
++const defaultAccessToken = undefined;
+ /**
+  * Default settings for accessing the Cesium ion API.
+  *
+diff --git a/Source/Scene/CreditDisplay.js b/Source/Scene/CreditDisplay.js
+index a32547664af31c9254cf1ed2269677835737f792..8538be675b76d275541423c95aef9285a43217c3 100644
+--- a/Source/Scene/CreditDisplay.js
++++ b/Source/Scene/CreditDisplay.js
+@@ -298,10 +298,10 @@ function appendCss(container) {
+     return undefined;
+   }
+ 
+-  const shadowRootOrDocumentHead = getShadowRoot(container) ?? document.head;
+-  const styleElem = document.createElement("style");
+-  styleElem.innerHTML = style;
+-  shadowRootOrDocumentHead.appendChild(styleElem);
++  // OTC-Patch: kein dynamisches <style>-Element (CSP style-src 'self'); die Regeln liegen
++  // unverändert in der statischen Datei apps/web/src/cesium-credits.css.
++  void getShadowRoot;
++  void style;
+ }
+ 
+ /**
+@@ -679,7 +679,7 @@ function getDefaultCredit() {
+     }
+ 
+     defaultCredit = new Credit(
+-      `<a href="https://cesium.com/" target="_blank"><img src="${logo}" style="vertical-align: -7px" title="Cesium ion"/></a>`,
++      `<a href="https://cesium.com/" target="_blank"><img src="${logo}" class="cesium-ion-credit-logo" title="Cesium ion"/></a>`,
+       true,
+     );
+   }

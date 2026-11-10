@@ -1,0 +1,25 @@
+Orbital Traffic Control {{ include "otc.version" . }} wurde als Release "{{ .Release.Name }}" installiert.
+
+{{- if .Values.ingress.enabled }}
+URL: https://{{ (index .Values.ingress.hosts 0).host }}/
+{{- else }}
+Lokaler Zugriff:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "otc.fullname" . }} 8080:{{ .Values.service.port }}
+{{- end }}
+
+Status:
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+  kubectl -n {{ .Release.Namespace }} run otc-health --rm -i --restart=Never --image=curlimages/curl -- curl -s http://{{ include "otc.fullname" . }}:{{ .Values.service.port }}/api/health
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+
+Ingest:
+  Zeitplan: {{ .Values.ingest.schedule }} ({{ .Values.ingest.timeZone }}){{ if .Values.ingest.suspend }} – ANGEHALTEN (Kill-Switch){{ end }}
+  Manuell (nur wenn nötig, Usage-Policy beachten):
+    kubectl -n {{ .Release.Namespace }} create job --from=cronjob/{{ include "otc.fullname" . }}-ingest {{ include "otc.fullname" . }}-ingest-manual-$(date +%s)
+  Betriebswerkzeuge (Daten-Rollback, Halt aufheben): deploy/scripts/otc-ops.sh
+
+{{- if and .Values.persistence.enabled (has "ReadWriteOnce" .Values.persistence.accessModes) (gt (int .Values.server.replicaCount) 1) }}
+
+Hinweis: Das Volume ist ReadWriteOnce. Alle Pods müssen auf demselben Node laufen
+(einzelner VPS: passt). Für Cluster mit mehreren Nodes ReadWriteMany (z. B. EFS) verwenden.
+{{- end }}

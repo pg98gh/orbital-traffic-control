@@ -1,0 +1,50 @@
+{
+  "name": "orbital-traffic-control",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Echtzeit-3D-Globus aller bekannten Objekte im Erdorbit mit Überflug-Vorhersage",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @otc/web dev",
+    "dev:ingest": "pnpm --filter @otc/ingest dev",
+    "dev:server": "pnpm --filter @otc/server dev",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "typecheck": "pnpm -r --parallel typecheck",
+    "test": "vitest run --coverage",
+    "test:e2e": "playwright test",
+    "build": "pnpm -r --workspace-concurrency=1 build",
+    "size": "node scripts/size-check.mjs",
+    "fixtures:snapshot": "node scripts/make-fallback-snapshot.mjs",
+    "ops:rollback-data": "node apps/ingest/dist/rollback.js"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ],
+    "patchedDependencies": {
+      "@cesium/engine@26.5.0": "patches/@cesium__engine@26.5.0.patch"
+    }
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.63.0",
+    "@types/node": "24.19.2",
+    "@vitest/coverage-v8": "5.1.0",
+    "esbuild": "0.28.2",
+    "eslint": "10.14.0",
+    "eslint-config-prettier": "10.1.8",
+    "eslint-plugin-security": "4.2.1",
+    "globals": "17.14.0",
+    "prettier": "3.9.10",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.2",
+    "vitest": "5.1.0"
+  }
+}

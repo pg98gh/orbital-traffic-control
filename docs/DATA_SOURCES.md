@@ -17,7 +17,7 @@
 | Nur laden, was man braucht | Nur die konfigurierten Gruppen; keine Testläufe gegen Production-Quelle in CI (CI nutzt Fixtures) |
 | Bei jeder Nicht-200-Antwort sofort stoppen und einen Menschen informieren | Kein automatischer Retry bei 301/403/404; Alarm auslösen. Retry nur bei Netzwerk-Timeout, max. 2× mit Backoff |
 | 50x = Überlastung | Sofort abbrechen, frühestens beim nächsten Cron-Lauf erneut versuchen |
-| Große Datensätze (z. B. `active`, Starlink) werden aktiv limitiert | Jede Gruppe höchstens einmal pro Lauf; Zustand „zuletzt geladen“ in R2 speichern und vor dem Abruf prüfen |
+| Große Datensätze (z. B. `active`, Starlink) werden aktiv limitiert | Jede Gruppe höchstens einmal pro Lauf; Zustand „zuletzt geladen“ im Datenvolume speichern und vor dem Abruf prüfen (`ingest-state.json`, `cache/groups/`) |
 
 - **Der Browser darf CelesTrak niemals direkt abfragen.** Tausende Nutzer würden die Quelle belasten und unsere Nutzer gesperrt werden.
 - Lokale Entwicklung und Tests verwenden ausschließlich gespeicherte Fixtures in `apps/ingest/test/fixtures/`.
@@ -41,7 +41,7 @@ Auf Snapshot-Ebene:
 - Antwortgröße pro Gruppe ≤ konfiguriertes Limit (z. B. 50 MB unkomprimiert), sonst abbrechen
 - Objektanzahl muss ≥ 80 % des vorherigen Snapshots sein, sonst **nicht veröffentlichen** und alarmieren (schützt vor halbleeren Antworten)
 - Mehr als 5 % verworfene Datensätze → nicht veröffentlichen, alarmieren
-- Nach dem Schreiben: Snapshot aus R2 zurücklesen, Hash prüfen, erst dann Manifest aktualisieren
+- Nach dem Schreiben: Snapshot aus dem Speicher zurücklesen, Hash prüfen, erst dann Manifest aktualisieren
 
 ## Kartendaten
 
@@ -62,3 +62,14 @@ Auf Snapshot-Ebene:
 
 - NOAA SWPC Weltraumwetter: eigener Ingest-Job, eigene Regeln, vorher Nutzungsbedingungen prüfen
 - Jede neue Quelle braucht: Nutzungsbedingungen geprüft, Abrufintervall festgelegt, Schema, Validierung, Fixtures, ADR
+
+## Umsetzungsstand (2026-11-10)
+
+- Die Abruf-URL ist konfigurierbar (`ingest.sourceUrlTemplate`, Standard `https://celestrak.org/NORAD/elements/gp.php?GROUP={group}&FORMAT=json`).
+  **Sie wurde in der Entwicklungsumgebung nicht gegen die Live-Dokumentation geprüft** (kein Zugriff auf celestrak.org);
+  das ist ein Pflichtpunkt der Go-Live-Checkliste (DEPLOYMENT.md).
+- Fixtures in `apps/ingest/test/fixtures/valid/` sind **synthetisch** (plausible, erfundene Bahnelemente; erzeugt mit
+  `scripts/make-fixtures.mjs`). Sie werden nie an Nutzer ausgeliefert (ADR-008).
+- Antworten mit 301/302/307/308/403/404 setzen den Ingest auf „angehalten“ (`ingest-state.json` → `haltedReason`);
+  weitere Läufe werden übersprungen, bis ein Mensch den Halt aufhebt (`deploy/scripts/otc-ops.sh … clear-halt`).
+- Redirects werden nicht verfolgt (`redirect: 'manual'`), damit eine URL-Änderung als 301 erkannt wird.

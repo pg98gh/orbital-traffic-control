@@ -1,0 +1,43 @@
+{{- if .Values.ingest.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "otc.fullname" . }}-ingest
+  labels:
+    {{- include "otc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingest
+spec:
+  schedule: {{ .Values.ingest.schedule | quote }}
+  {{- with .Values.ingest.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  suspend: {{ .Values.ingest.suspend }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ .Values.ingest.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ .Values.ingest.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.ingest.failedJobsHistoryLimit }}
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "otc.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: ingest
+    spec:
+      backoffLimit: {{ .Values.ingest.backoffLimit }}
+      activeDeadlineSeconds: {{ .Values.ingest.activeDeadlineSeconds }}
+      ttlSecondsAfterFinished: {{ .Values.ingest.ttlSecondsAfterFinished }}
+      template:
+        metadata:
+          annotations:
+            checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+            {{- with .Values.podAnnotations }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          labels:
+            {{- include "otc.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: ingest
+            {{- with .Values.podLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+        spec:
+          {{- include "otc.ingestPodSpec" . | nindent 10 }}
+{{- end }}

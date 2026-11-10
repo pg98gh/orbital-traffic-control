@@ -1,0 +1,16 @@
+**/node_modules
+**/dist
+**/coverage
+.git
+.github
+.data
+.env
+.env.*
+*.log
+playwright-report
+test-results
+apps/web/public/cesium
+deploy
+docs
+e2e
+.claude

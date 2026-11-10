@@ -1,0 +1,134 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  image:
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fallback-Snapshot aus dem aktuellen Production-Manifest einbetten
+        if: vars.PRODUCTION_URL != ''
+        run: node scripts/fetch-fallback.mjs "${{ vars.PRODUCTION_URL }}" fallback/snapshot.json.gz
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern=v{{version}}
+            type=semver,pattern=v{{major}}.{{minor}}
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: APP_VERSION=${{ github.ref_name }}
+          provenance: mode=max
+          sbom: true
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+  chart:
+    needs: image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.1
+      - name: Chart paketieren und nach GHCR (OCI) pushen
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          helm package deploy/helm/otc --version "$VERSION" --app-version "$VERSION"
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm push "otc-$VERSION.tgz" "oci://ghcr.io/${{ github.repository_owner }}/charts"
+
+  deploy-production:
+    needs: [image, chart]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Required Reviewers am Environment "production" erzwingen die menschliche Freigabe
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.1
+      - name: Kubeconfig
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/kubeconfig"
+          echo "$KUBECONFIG_B64" | base64 -d > "$RUNNER_TEMP/kubeconfig"
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+      - name: Helm upgrade (atomar)
+        env:
+          KUBECONFIG: ${{ runner.temp }}/kubeconfig
+        run: |
+          helm upgrade --install otc deploy/helm/otc \
+            --namespace "${{ vars.K8S_NAMESPACE || 'otc' }}" --create-namespace \
+            -f deploy/helm/values-production.yaml \
+            --set-string image.tag=${{ github.ref_name }} \
+            --set-string image.digest=${{ needs.image.outputs.digest }} \
+            --set-string "ingress.hosts[0].host=${{ vars.PRODUCTION_HOST }}" \
+            --atomic --wait --timeout 10m
+      - name: Smoke-Test Production
+        id: smoke
+        run: node scripts/smoke.mjs "${{ vars.PRODUCTION_URL }}"
+      - name: Automatischer Rollback bei fehlgeschlagenem Smoke-Test
+        if: failure() && steps.smoke.outcome == 'failure'
+        env:
+          KUBECONFIG: ${{ runner.temp }}/kubeconfig
+        run: helm rollback otc --namespace "${{ vars.K8S_NAMESPACE || 'otc' }}" --wait
+      - name: Kubeconfig entfernen
+        if: always()
+        run: rm -f "$RUNNER_TEMP/kubeconfig"
+
+  github-release:
+    needs: deploy-production
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          generate_release_notes: true

@@ -24,13 +24,17 @@ Echtzeit-3D-Globus aller bekannten Objekte im Erdorbit (Satelliten, Raumstatione
 | Frontend | Vite + vanilla TS-Module, CesiumJS (3D), Canvas-2D-Fallback |
 | Orbit-Mathe | `satellite.js` (SGP4/SDP4) in Web Workern |
 | Validierung | `zod` |
-| Ingest + Daten-API | Cloudflare Worker (Cron Trigger) |
-| Speicher | Cloudflare R2 |
-| Hosting Web | Cloudflare Pages |
+| Ingest | Node-CLI als Kubernetes-CronJob (`apps/ingest`) |
+| Web + Daten-API | Node-HTTP-Server ohne Framework (`apps/server`), Deployment |
+| Speicher | PersistentVolume (Dateisystem, Layout wie zuvor in R2) |
+| Hosting | k3s auf einem AWS-VPS, Installation per Helm-Chart (`deploy/helm/otc`), Image auf GHCR |
 | Tests | Vitest (Unit), Playwright (E2E, Chromium/WebKit/Firefox + Mobile-Emulation) |
 | CI/CD | GitHub Actions |
 
 Vor dem ersten `pnpm add`: aktuelle stabile Versionen recherchieren, Changelog auf Breaking Changes prüfen, exakt pinnen.
+
+> Die Hosting-Zeilen wurden am 2026-11-10 auf Wunsch des Betreibers von Cloudflare auf Kubernetes/Helm/AWS umgestellt
+> (Begründung: `docs/ARCHITECTURE.md`, ADR-004 und ADR-005).
 
 ## Repo-Struktur
 
@@ -38,10 +42,19 @@ Vor dem ersten `pnpm add`: aktuelle stabile Versionen recherchieren, Changelog a
 otc/
 ├─ apps/
 │  ├─ web/              # Frontend (Vite + Cesium)
-│  └─ ingest/           # Cloudflare Worker: Cron-Ingest + /api/*
+│  ├─ server/           # HTTP-Server: Web-App + /api/*, Security-Header, Metriken
+│  └─ ingest/           # Ingest-CronJob + Betriebswerkzeuge (Daten-Rollback)
 ├─ packages/
 │  ├─ orbit-core/       # reine Funktionen: Propagation, Überflüge, Koordinaten (keine DOM-/Netz-Abhängigkeit)
 │  └─ schema/           # zod-Schemas (OMM, Manifest, API-Antworten), geteilt von web + ingest
+├─ deploy/
+│  ├─ helm/otc/         # Helm-Chart (+ values-production.yaml, values-staging.yaml)
+│  ├─ aws/              # cloud-init für EC2/Lightsail (k3s, cert-manager), RBAC für CI
+│  └─ scripts/          # otc-ops.sh (Rollback, Kill-Switch, manueller Ingest)
+├─ e2e/                 # Playwright-Tests
+├─ scripts/             # Build-, Test- und Release-Hilfsskripte
+├─ patches/             # pnpm-Patch für CesiumJS (CSP, ADR-006)
+├─ Dockerfile           # ein Image für Server und Ingest
 ├─ docs/
 ├─ .claude/
 │  ├─ commands/         # /verify, /deploy-preview, /release
@@ -53,8 +66,9 @@ otc/
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm dev                 # Web lokal (http://localhost:5173)
-pnpm dev:ingest          # Worker lokal (wrangler dev)
+pnpm dev                 # Web lokal (http://localhost:5173, /api wird an :8080 weitergeleitet)
+pnpm dev:ingest          # Ingest lokal gegen synthetische Fixtures → .data/store
+pnpm dev:server          # Server lokal (http://localhost:8080) mit apps/web/dist und .data/store
 pnpm lint                # ESLint + Prettier-Check
 pnpm typecheck           # tsc --noEmit für alle Pakete
 pnpm test                # Vitest
@@ -80,7 +94,7 @@ Lege diese Scripts in Phase 0 genau so an.
 
 ## Was du NICHT ohne ausdrückliche Bestätigung des Menschen tust
 
-- In **Production** deployen oder Production-Ressourcen (DNS, R2-Bucket, Worker-Routen) ändern
+- In **Production** deployen oder Production-Ressourcen (DNS, EC2-Instanz, Security Groups, Namespace `otc`, Volumes) ändern
 - `git push --force`, History umschreiben, Branch-Schutz ändern
 - Secrets anlegen, rotieren oder auslesen
 - Kostenpflichtige Dienste oder Pläne aktivieren

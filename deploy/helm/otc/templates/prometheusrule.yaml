@@ -1,0 +1,66 @@
+{{- if .Values.metrics.prometheusRule.enabled }}
+{{- $sel := printf "namespace=%q,service=%q" .Release.Namespace (include "otc.fullname" .) }}
+# Alarme laut docs/OPERATIONS.md; jeder Alarm verweist auf ein Runbook
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "otc.fullname" . }}
+  labels:
+    {{- include "otc.labels" . | nindent 4 }}
+    {{- with .Values.metrics.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: otc.rules
+      rules:
+        - alert: OTCServerDown
+          expr: sum(up{ {{- $sel -}} }) == 0
+          for: 3m
+          labels: { severity: critical }
+          annotations:
+            summary: "OTC-Server nicht erreichbar"
+            runbook: "docs/OPERATIONS.md#rb-2-web-nicht-erreichbar"
+        - alert: OTCDataStale
+          expr: max(otc_snapshot_age_seconds{ {{- $sel -}} }) > 6 * 3600
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "Bahndaten älter als 6 Stunden"
+            runbook: "docs/OPERATIONS.md#rb-1-daten-veraltet--ingest-schlägt-fehl"
+        - alert: OTCDataVeryStale
+          expr: max(otc_snapshot_age_seconds{ {{- $sel -}} }) > 24 * 3600
+          for: 10m
+          labels: { severity: critical }
+          annotations:
+            summary: "Bahndaten älter als 24 Stunden"
+            runbook: "docs/OPERATIONS.md#rb-1-daten-veraltet--ingest-schlägt-fehl"
+        - alert: OTCIngestFailed
+          expr: min(otc_last_ingest_ok{ {{- $sel -}} }) == 0
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "Letzter Ingest-Lauf fehlgeschlagen"
+            runbook: "docs/OPERATIONS.md#rb-1-daten-veraltet--ingest-schlägt-fehl"
+        - alert: OTCIngestHalted
+          expr: max(otc_ingest_halted{ {{- $sel -}} }) == 1
+          labels: { severity: critical }
+          annotations:
+            summary: "Ingest angehalten (Quelle antwortete 301/403/404) – Mensch muss prüfen"
+            runbook: "docs/OPERATIONS.md#rb-1-daten-veraltet--ingest-schlägt-fehl"
+        - alert: OTCHighErrorRate
+          expr: |
+            sum(rate(otc_http_requests_total{ {{- $sel -}},status=~"5.."}[5m]))
+              / clamp_min(sum(rate(otc_http_requests_total{ {{- $sel -}} }[5m])), 1) > 0.02
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "Mehr als 2 % Serverfehler"
+            runbook: "docs/OPERATIONS.md#rb-2-web-nicht-erreichbar"
+        - alert: OTCCspViolations
+          expr: sum(increase(otc_csp_reports_total{ {{- $sel -}} }[1h])) > 50
+          labels: { severity: info }
+          annotations:
+            summary: "Auffällig viele CSP-Verletzungen"
+            runbook: "docs/SECURITY.md#content-security-policy"
+{{- end }}

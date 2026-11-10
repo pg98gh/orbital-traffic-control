@@ -1,0 +1,20 @@
+{
+  "name": "@otc/ingest",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "node ../../scripts/bundle-node.mjs src/cli.ts dist/cli.js && node ../../scripts/bundle-node.mjs src/rollback.ts dist/rollback.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "dev": "node ../../scripts/make-fixtures.mjs --out ../../.data/fixtures --epoch now && node ../../scripts/bundle-node.mjs src/cli.ts dist/cli.js && DATA_DIR=../../.data/store SOURCE_FIXTURE_DIR=../../.data/fixtures MIN_INTERVAL_MINUTES=0 node dist/cli.js"
+  },
+  "dependencies": {
+    "@otc/orbit-core": "workspace:*",
+    "@otc/schema": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

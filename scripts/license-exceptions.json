@@ -1,0 +1,17 @@
+{
+  "_hinweis": "Lizenzen außerhalb der Liste in docs/SECURITY.md. Jeder Eintrag braucht eine Freigabe durch einen Menschen (Feld approvedBy).",
+  "exceptions": [
+    {
+      "package": "pako",
+      "license": "(MIT AND Zlib)",
+      "reason": "Transitive Abhängigkeit von @cesium/engine (Dekompression). Zlib ist eine permissive OSI-Lizenz ohne Copyleft.",
+      "approvedBy": null
+    },
+    {
+      "package": "tslib",
+      "license": "0BSD",
+      "reason": "Transitive Abhängigkeit (Laufzeithilfen). 0BSD ist gemeinfrei-ähnlich, ohne Bedingungen.",
+      "approvedBy": null
+    }
+  ]
+}

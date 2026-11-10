@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+.wrangler/
+.env
+.env.*
+.dev.vars
+*.log
+playwright-report/
+test-results/
+.data/
+*.tgz
+.DS_Store
+apps/web/public/cesium/
+fallback/

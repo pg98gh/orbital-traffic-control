@@ -1,0 +1,38 @@
+# Production auf einem AWS-VPS (EC2/Lightsail) mit k3s, Traefik und cert-manager.
+# Host, Image-Digest und Namespace setzt die Release-Pipeline (.github/workflows/release.yml).
+environment: production
+
+server:
+  replicaCount: 2
+  config:
+    # Nach Auswertung der Report-Only-Phase auf Staging scharf (SECURITY.md)
+    cspReportOnly: false
+    hstsPreload: false
+    trustProxyHops: 1
+
+ingress:
+  enabled: true
+  className: traefik
+  hosts:
+    - host: otc.example.com
+  tls:
+    enabled: true
+  certManagerClusterIssuer: letsencrypt-prod
+  traefikRateLimit:
+    enabled: true
+    average: 20
+    burst: 60
+
+ingest:
+  schedule: '17 */2 * * *'
+  alertWebhook:
+    # kubectl -n otc create secret generic otc-alert --from-literal=ALERT_WEBHOOK_URL=https://…
+    existingSecret: otc-alert
+
+persistence:
+  storageClass: local-path
+  size: 2Gi
+
+networkPolicy:
+  enabled: true
+  ingressControllerNamespace: kube-system

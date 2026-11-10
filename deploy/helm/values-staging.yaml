@@ -1,0 +1,24 @@
+# Staging: eigener Namespace, eigenes Volume, eigene Secrets; seltenerer Ingest (DEPLOYMENT.md).
+# Wird ZUSÄTZLICH zu values-production.yaml angegeben.
+environment: staging
+
+server:
+  replicaCount: 1
+  config:
+    # Neue CSP-Regeln zuerst als Report-Only beobachten
+    cspReportOnly: true
+    noindex: true
+
+ingress:
+  hosts:
+    - host: staging.otc.example.com
+
+ingest:
+  # Seltener als Production, um die Datenquelle nicht doppelt zu belasten
+  schedule: '43 */12 * * *'
+  minIntervalMinutes: 700
+  alertWebhook:
+    existingSecret: otc-alert
+
+persistence:
+  size: 1Gi

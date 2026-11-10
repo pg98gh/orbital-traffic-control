@@ -1,0 +1,38 @@
+# helm test: prüft /api/health und Security-Header über den Service
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "otc.fullname" . }}-test
+  labels:
+    {{- include "otc.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: test
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    {{- toYaml .Values.podSecurityContext | nindent 4 }}
+  containers:
+    - name: test
+      image: {{ include "otc.image" . }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}
+      resources:
+        limits: { memory: 128Mi }
+        requests: { cpu: 10m, memory: 64Mi }
+      args:
+        - --input-type=module
+        - -e
+        - |
+          const base = 'http://{{ include "otc.fullname" . }}:{{ .Values.service.port }}';
+          const res = await fetch(base + '/api/health');
+          const body = await res.json();
+          if (!['ok', 'degraded', 'down'].includes(body.status)) throw new Error('health: ' + JSON.stringify(body));
+          const page = await fetch(base + '/');
+          for (const h of ['content-security-policy', 'strict-transport-security', 'x-content-type-options']) {
+            if (!page.headers.get(h)) throw new Error('Header fehlt: ' + h);
+          }
+          console.log('ok', body.status, body.version);
