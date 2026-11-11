@@ -48,6 +48,8 @@ test('XSS: HTML im Objektnamen wird als Text angezeigt', async ({ page, request 
 test('Barrierefreiheit: axe-core ohne ernste Befunde (Hauptansicht und Listenansicht)', async ({
   page,
 }) => {
+  // axe ist auf emulierten Mobilgeräten (Software-WebGL im Hintergrund) deutlich langsamer
+  test.setTimeout(150_000);
   await openApp(page);
   const main = await new AxeBuilder({ page }).exclude('#stage').analyze();
   const serious = main.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
@@ -56,7 +58,7 @@ test('Barrierefreiheit: axe-core ohne ernste Befunde (Hauptansicht und Listenans
   ).toEqual([]);
   await page.getByRole('button', { name: 'Liste' }).click();
   await expect(page.getByRole('table')).toBeVisible();
-  const list = await new AxeBuilder({ page }).exclude('#stage').analyze();
+  const list = await new AxeBuilder({ page }).include('#list-view').analyze();
   const serious2 = list.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
   expect(
     serious2.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`),

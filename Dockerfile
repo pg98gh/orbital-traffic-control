@@ -3,7 +3,8 @@
 # Basis-Images per Digest gepinnt (Renovate/Dependabot aktualisiert sie).
 
 ARG NODE_IMAGE=node:24.22.2-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9
-ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
+# base-nossl: ohne System-OpenSSL (Node bringt OpenSSL statisch mit; weniger Angriffsfläche, ADR-010)
+ARG RUNTIME_IMAGE=gcr.io/distroless/base-nossl-debian12:nonroot@sha256:be40c00dfabd86576d92666e87e406714d5618342de1a0c213ad232de255172e
 
 # ---------- Build ----------
 FROM ${NODE_IMAGE} AS build
@@ -46,6 +47,12 @@ RUN mkdir -p /out/app/server /out/app/ingest /out/app/web /out/data \
  && find /out/app/web -name '*.map.gz' -delete && find /out/app/web -name '*.map.br' -delete \
  && printf '{"type":"module"}\n' > /out/app/package.json
 
+# Einzige dynamische Abhängigkeiten von node außer glibc: libstdc++ und libgcc_s (architekturunabhängig ermittelt)
+RUN for lib in libstdc++.so.6 libgcc_s.so.1; do \
+      path=$(ldconfig -p | awk -v n="$lib" '$1 == n { print $NF; exit }'); \
+      test -n "$path"; mkdir -p "/out/libs$(dirname "$path")"; cp -L "$path" "/out/libs$path"; \
+    done
+
 # ---------- Laufzeit ----------
 FROM ${RUNTIME_IMAGE} AS runtime
 ARG APP_VERSION=dev
@@ -54,6 +61,7 @@ LABEL org.opencontainers.image.title="orbital-traffic-control" \
       org.opencontainers.image.source="https://github.com/pg98gh/orbital-traffic-control" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="${APP_VERSION}"
+COPY --from=build /out/libs/ /
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
 COPY --from=build --chown=65532:65532 /out/app /app
 COPY --from=build --chown=65532:65532 /out/data /data

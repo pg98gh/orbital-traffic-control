@@ -154,3 +154,9 @@ Format: `### ADR-NNN: Titel` · Datum · Kontext · Entscheidung · Konsequenzen
 - **Kontext:** SECURITY.md erlaubt für `/api/*` nur GET/HEAD; Phase 7 verlangt einen CSP-Report-Endpunkt, Browser senden Reports per POST.
 - **Entscheidung:** Einzige Ausnahme `POST /api/csp-report`: Körper ≤ 16 KB, nur die verletzte Direktive wird gezählt (Prometheus) und gesampelt geloggt (max. 20/min), keine IP, kein User-Agent, keine Dokument-URL. Rate-Limit greift auch hier.
 - **Konsequenzen:** Eingetragen unter SECURITY.md „Ausnahmen“.
+
+### ADR-010: Runtime-Image ohne System-OpenSSL (`distroless/base-nossl`)
+- **Datum:** 2026-11-10
+- **Kontext:** Trivy meldete im Basisimage `distroless/cc-debian12` eine HIGH-Lücke in `libssl3` (CVE-2026-84782); das aktuelle distroless-Image enthielt den Fix noch nicht. Node bindet OpenSSL statisch ein und nutzt die System-libssl nicht.
+- **Entscheidung:** Runtime auf `gcr.io/distroless/base-nossl-debian12:nonroot` (per Digest). Die einzigen weiteren dynamischen Abhängigkeiten von `node` (`libstdc++.so.6`, `libgcc_s.so.1`) werden aus dem gepinnten Node-Build-Image kopiert.
+- **Konsequenzen:** Weniger Angriffsfläche, keine Abhängigkeit vom distroless-Patchzyklus für OpenSSL. Die kopierten Bibliotheken stehen nicht in der dpkg-Datenbank und werden von Trivy nicht erfasst; sie folgen den Updates des Node-Basisimages (Dependabot `docker`).

@@ -36,6 +36,11 @@ const EnvSchema = z.object({
   RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(0).default(600),
   CSP_REPORT_ONLY: bool.default(false),
   HSTS_PRELOAD: bool.default(false),
+  /**
+   * Nur für lokale Tests über http://127.0.0.1 abschalten: WebKit wertet die Direktive auch für
+   * Loopback aus und lädt Skripte dann per https (scheitert). In jeder echten Umgebung (HTTPS) an lassen.
+   */
+  CSP_UPGRADE_INSECURE_REQUESTS: bool.default(true),
   NOINDEX: bool.default(false),
   ACCESS_LOG: bool.default(false),
   /** Kontaktweg für /.well-known/security.txt (z. B. https://github.com/<org>/<repo>/security/advisories/new). */

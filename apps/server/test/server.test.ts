@@ -88,7 +88,9 @@ describe('Security-Header', () => {
   });
 
   it('CSP entspricht SECURITY.md (kein unsafe-eval/unsafe-inline)', () => {
+    expect(contentSecurityPolicy(false)).not.toContain('upgrade-insecure-requests');
     const csp = contentSecurityPolicy();
+    expect(csp).toContain('upgrade-insecure-requests');
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
     expect(csp).toContain("frame-ancestors 'none'");

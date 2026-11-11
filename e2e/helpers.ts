@@ -13,6 +13,14 @@ export async function openApp(page: Page, path = '/'): Promise<Collected> {
       collected.csp.push(m.text());
   });
   page.on('pageerror', (e) => collected.errors.push(e.message));
+  // Nur zur Diagnose (nicht Teil der Assertions): Konsolenfehler und fehlgeschlagene Requests
+  const diagnostics: string[] = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error') diagnostics.push(`console: ${m.text()}`);
+  });
+  page.on('requestfailed', (r) =>
+    diagnostics.push(`requestfailed: ${r.url()} ${r.failure()?.errorText ?? ''}`),
+  );
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'languages', { get: () => ['de-AT', 'de'] });
     document.addEventListener('securitypolicyviolation', (e) => {
@@ -23,7 +31,15 @@ export async function openApp(page: Page, path = '/'): Promise<Collected> {
     });
   });
   await page.goto(path);
-  await expect(page.getByTestId('object-count')).toHaveText(/\d+ Objekte/);
+  try {
+    await expect(page.getByTestId('object-count')).toHaveText(/\d+ Objekte/);
+  } catch (err) {
+    // Browser-Fehler mit ausgeben, damit CI-Fehlschläge ohne Artefakt-Download diagnostizierbar sind
+    throw new Error(
+      `${(err as Error).message}\nBrowser-Fehler:\n${[...collected.errors, ...diagnostics].slice(0, 20).join('\n')}`,
+      { cause: err },
+    );
+  }
   await expect(page.locator('#stage[data-renderer]')).toBeAttached();
   return collected;
 }

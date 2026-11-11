@@ -51,6 +51,8 @@ const server = spawn(process.execPath, [join(root, 'apps/server/dist/main.js')],
     ENVIRONMENT: 'e2e',
     RATE_LIMIT_PER_MINUTE: '0',
     TRUST_PROXY_HOPS: '0',
+    // Test läuft über http://127.0.0.1 – WebKit würde sonst alle Subressourcen auf https hochstufen
+    CSP_UPGRADE_INSECURE_REQUESTS: 'false',
   },
 });
 const stop = () => {

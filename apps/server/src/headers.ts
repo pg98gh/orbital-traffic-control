@@ -5,7 +5,7 @@ import type { ServerConfig } from './config.js';
  * Content Security Policy laut docs/SECURITY.md. Abweichungen nur mit Eintrag unter „Ausnahmen“.
  * `report-uri` ergänzt `report-to` für Browser ohne Reporting-API (Firefox); siehe Ausnahme A-2.
  */
-export function contentSecurityPolicy(): string {
+export function contentSecurityPolicy(upgradeInsecureRequests = true): string {
   return [
     "default-src 'self'",
     "script-src 'self' 'wasm-unsafe-eval'",
@@ -18,7 +18,7 @@ export function contentSecurityPolicy(): string {
     "base-uri 'none'",
     "frame-ancestors 'none'",
     "form-action 'none'",
-    'upgrade-insecure-requests',
+    ...(upgradeInsecureRequests ? ['upgrade-insecure-requests'] : []),
     'report-uri /api/csp-report',
     'report-to csp-endpoint',
   ].join('; ');
@@ -27,7 +27,7 @@ export function contentSecurityPolicy(): string {
 export function securityHeaders(config: ServerConfig): Record<string, string> {
   const h: Record<string, string> = {
     [config.CSP_REPORT_ONLY ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy']:
-      contentSecurityPolicy(),
+      contentSecurityPolicy(config.CSP_UPGRADE_INSECURE_REQUESTS),
     'Reporting-Endpoints': 'csp-endpoint="/api/csp-report"',
     'Strict-Transport-Security': `max-age=63072000; includeSubDomains${config.HSTS_PRELOAD ? '; preload' : ''}`,
     'X-Content-Type-Options': 'nosniff',
