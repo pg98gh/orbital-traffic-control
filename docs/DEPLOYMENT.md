@@ -72,6 +72,7 @@ Ausfall des Ursprungs weiter (`stale-if-error`) – und/oder ein zweiter Node mi
 
 Benötigte Einstellungen (vom Menschen): Environments `staging`/`production` mit Secret `KUBECONFIG_B64` (ServiceAccount aus
 `deploy/aws/deployer-rbac.yaml`, nur ein Namespace) und Variablen `STAGING_URL`, `STAGING_HOST`, `PRODUCTION_URL`, `PRODUCTION_HOST`.
+`STAGING_HOST` muss als **Repository**-Variable gesetzt sein (die Job-Bedingung kann Environment-Variablen nicht lesen); solange sie fehlt, baut `deploy-staging.yml` nur das Image und überspringt das Deployment mit einem Hinweis.
 
 ## Regeln für sichere Releases
 
