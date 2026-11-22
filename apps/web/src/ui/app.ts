@@ -36,7 +36,7 @@ import {
 } from '../lib/quality.js';
 import { RATES, SimClock, MAX_OFFSET_MS, type Rate } from '../lib/simclock.js';
 import { buildUrlState, parseUrlState } from '../lib/url-state.js';
-import { create2D, create3D, hasWebGL } from '../render/load3d.js';
+import { create2D, create3D, probeWebGL } from '../render/load3d.js';
 import type { Renderer } from '../render/types.js';
 import { PassesClient, PropagationClient } from '../workers/client.js';
 import { button, h, setText, show, svg } from './dom.js';
@@ -235,7 +235,8 @@ export class App {
   }): Promise<void> {
     this.renderer?.destroy();
     this.renderer = null;
-    const webgl = hasWebGL();
+    const probe = probeWebGL();
+    const webgl = probe.available;
     const setting = this.qualitySetting();
     const nav = navigator as Navigator & { deviceMemory?: number };
     this.tier =
@@ -246,6 +247,7 @@ export class App {
             coarsePointer: window.matchMedia('(pointer: coarse)').matches,
             devicePixelRatio: window.devicePixelRatio,
             hardwareConcurrency: navigator.hardwareConcurrency,
+            softwareRenderer: probe.software,
           })
         : setting;
     if (!webgl) {
@@ -275,7 +277,7 @@ export class App {
       this.renderer = await create2D(init);
     }
     this.stage.dataset.renderer = this.renderer.kind;
-    this.renderer.onFrame((t) => this.onFrame(t));
+    this.renderer.onFrame((t, durationMs) => this.onFrame(t, durationMs));
     if (this.positions) this.renderer.updatePositions(this.positions);
     if (this.observer) this.renderer.setObserver(this.observer.latDeg, this.observer.lonDeg);
   }
@@ -289,9 +291,9 @@ export class App {
     }, 2000);
   }
 
-  private onFrame(t: number): void {
+  private onFrame(t: number, durationMs: number): void {
     if (this.qualitySetting() !== 'auto' || this.tier === '2d') return;
-    this.governor.frame(t);
+    this.governor.frame(durationMs);
     const next = this.governor.suggest(this.tier, t);
     if (next !== this.tier) {
       this.tier = next;

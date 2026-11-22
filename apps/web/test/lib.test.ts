@@ -179,6 +179,7 @@ describe('Qualitätsstufen', () => {
     expect(initialTier({ ...base, deviceMemoryGb: 2 })).toBe('low');
     expect(initialTier({ ...base, coarsePointer: true })).toBe('medium');
     expect(initialTier({ ...base, hardwareConcurrency: 2 })).toBe('medium');
+    expect(initialTier({ ...base, softwareRenderer: true })).toBe('low');
   });
   it('Einstellungen je Stufe', () => {
     expect(tierSettings('high', 3, false).resolutionScale).toBe(2);
@@ -187,18 +188,23 @@ describe('Qualitätsstufen', () => {
     expect(tierSettings('low', 2, true).showDebris).toBe(true);
     expect(tierSettings('2d', 2, false).atmosphere).toBe(false);
   });
-  it('fps-Governor stuft bei < 30 fps ab, nie nach oben, mit Abkühlzeit', () => {
-    const g = new FpsGovernor(5000, 10_000);
-    expect(g.suggest('high', 0)).toBe('high');
-    for (let t = 0; t <= 6000; t += 50) g.frame(t); // 20 fps
-    expect(g.fps()).toBeCloseTo(20, 0);
-    expect(g.suggest('high', 20_000)).toBe('medium');
-    for (let t = 20_000; t <= 26_000; t += 50) g.frame(t);
-    expect(g.suggest('medium', 26_000)).toBe('medium'); // Abkühlzeit
-    expect(g.suggest('medium', 31_000)).toBe('low');
+  it('Governor misst Renderdauer: stuft bei > 33 ms ab, nie nach oben, mit Abkühlzeit', () => {
+    const g = new FpsGovernor(4, 5000);
+    expect(g.suggest('high', 0)).toBe('high'); // zu wenige Messwerte
+    for (let k = 0; k < 4; k++) g.frame(8); // schnelles Gerät, selten gerendert
+    expect(g.averageMs()).toBe(8);
+    expect(g.suggest('high', 100_000)).toBe('high'); // seltene, schnelle Frames → keine Abstufung
+    for (let k = 0; k < 4; k++) g.frame(120);
+    expect(g.suggest('high', 100_000)).toBe('medium');
+    for (let k = 0; k < 4; k++) g.frame(120);
+    expect(g.suggest('medium', 102_000)).toBe('medium'); // Abkühlzeit
+    expect(g.suggest('medium', 106_000)).toBe('low');
+    for (let k = 0; k < 4; k++) g.frame(500);
+    expect(g.suggest('low', 200_000)).toBe('low'); // nie automatisch nach 2D
+    g.frame(Number.NaN);
+    g.frame(-1);
     g.reset();
-    for (let t = 0; t <= 6000; t += 10) g.frame(t);
-    expect(g.suggest('low', 100_000)).toBe('low');
+    expect(g.averageMs()).toBeNull();
   });
 });
 

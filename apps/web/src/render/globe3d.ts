@@ -46,7 +46,8 @@ export class Globe3D implements Renderer {
   private valid: Uint8Array;
   private selected: number | null = null;
   private readonly handler: ScreenSpaceEventHandler;
-  private frameCb: ((t: number) => void) | null = null;
+  private frameCb: ((t: number, durationMs: number) => void) | null = null;
+  private renderStart = 0;
   private lastPointerType = 'mouse';
 
   constructor(private readonly init: RendererInit) {
@@ -112,7 +113,13 @@ export class Globe3D implements Renderer {
       e.preventDefault();
       init.onContextLost();
     });
-    scene.postRender.addEventListener(() => this.frameCb?.(performance.now()));
+    scene.preRender.addEventListener(() => {
+      this.renderStart = performance.now();
+    });
+    scene.postRender.addEventListener(() => {
+      const now = performance.now();
+      this.frameCb?.(now, now - this.renderStart);
+    });
 
     if (init.camera) this.setCamera(init.camera, false);
     else this.setCamera({ lonDeg: 10, latDeg: 30, heightKm: 25_000 }, false);
@@ -280,7 +287,7 @@ export class Globe3D implements Renderer {
     this.widget.scene.requestRender();
   }
 
-  onFrame(cb: (t: number) => void): void {
+  onFrame(cb: (t: number, durationMs: number) => void): void {
     this.frameCb = cb;
   }
 

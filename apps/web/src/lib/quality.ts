@@ -8,6 +8,8 @@ export interface DeviceInfo {
   coarsePointer: boolean;
   devicePixelRatio: number;
   hardwareConcurrency: number | undefined;
+  /** WebGL läuft ohne GPU (llvmpipe, SwiftShader, „Software“) – z. B. VMs, Remote-Desktops, CI */
+  softwareRenderer?: boolean;
 }
 
 export interface TierSettings {
@@ -21,6 +23,7 @@ export interface TierSettings {
 
 export function initialTier(d: DeviceInfo): QualityTier {
   if (!d.webgl) return '2d';
+  if (d.softwareRenderer) return 'low';
   if (d.deviceMemoryGb !== undefined && d.deviceMemoryGb <= 2) return 'low';
   if (d.coarsePointer) return 'medium';
   if (d.hardwareConcurrency !== undefined && d.hardwareConcurrency <= 2) return 'medium';
@@ -74,44 +77,48 @@ export function tierSettings(
 }
 
 /**
- * fps-gesteuerte Anpassung: gleitender Durchschnitt über 5 s. Abstufung bei < 30 fps (high→medium,
- * medium→low), nie automatisch nach oben (vermeidet Flattern), nie automatisch nach 2D.
+ * Lastgesteuerte Anpassung über die DAUER der Renderdurchgänge (nicht deren Häufigkeit: Cesium
+ * rendert im requestRenderMode nur bei Änderungen, die Bildrate sagt dort nichts über die Leistung).
+ * Liegt der Mittelwert der letzten `sampleSize` Frames über dem Budget für 30 fps, wird eine Stufe
+ * herabgesetzt (high→medium→low). Nie automatisch nach oben (kein Flattern), nie automatisch nach 2D.
  */
+export const FRAME_BUDGET_MS = 1000 / 30;
+
 export class FpsGovernor {
-  private frames: number[] = [];
-  private lastChange = 0;
+  private durations: number[] = [];
+  private lastChange = Number.NEGATIVE_INFINITY;
 
   constructor(
-    private readonly windowMs = 5000,
-    private readonly cooldownMs = 10_000,
+    private readonly sampleSize = 8,
+    private readonly cooldownMs = 5000,
   ) {}
 
-  frame(t: number): void {
-    this.frames.push(t);
-    while (this.frames.length > 0 && t - (this.frames[0] ?? t) > this.windowMs) this.frames.shift();
+  frame(durationMs: number): void {
+    if (!Number.isFinite(durationMs) || durationMs < 0) return;
+    this.durations.push(durationMs);
+    if (this.durations.length > this.sampleSize) this.durations.shift();
   }
 
-  fps(): number | null {
-    if (this.frames.length < 2) return null;
-    const span = (this.frames.at(-1) ?? 0) - (this.frames[0] ?? 0);
-    if (span < this.windowMs * 0.8) return null;
-    return ((this.frames.length - 1) * 1000) / span;
+  /** Mittlere Renderdauer [ms] oder null, solange zu wenige Messwerte vorliegen. */
+  averageMs(): number | null {
+    if (this.durations.length < this.sampleSize) return null;
+    return this.durations.reduce((a, b) => a + b, 0) / this.durations.length;
   }
 
   suggest(current: QualityTier, t: number): QualityTier {
-    const fps = this.fps();
-    if (fps === null || t - this.lastChange < this.cooldownMs) return current;
-    let next = current;
-    if (fps < 30 && current === 'high') next = 'medium';
-    else if (fps < 30 && current === 'medium') next = 'low';
+    const avg = this.averageMs();
+    if (avg === null || t - this.lastChange < this.cooldownMs || avg <= FRAME_BUDGET_MS)
+      return current;
+    const next: QualityTier =
+      current === 'high' ? 'medium' : current === 'medium' ? 'low' : current;
     if (next !== current) {
       this.lastChange = t;
-      this.frames = [];
+      this.durations = [];
     }
     return next;
   }
 
   reset(): void {
-    this.frames = [];
+    this.durations = [];
   }
 }

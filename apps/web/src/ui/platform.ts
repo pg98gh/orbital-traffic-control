@@ -47,6 +47,9 @@ export function browserLoaderDeps(): LoaderDeps {
 /** Service Worker registrieren; neue Version → dezenter Hinweis, kein erzwungenes Neuladen. */
 export function registerServiceWorker(onUpdate: (apply: () => void) => void): void {
   if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+  // Nur ein Update, wenn diese Seite schon von einem (älteren) Service Worker gesteuert wurde –
+  // bei der Erstinstallation gibt es nichts zu aktualisieren.
+  const hadController = navigator.serviceWorker.controller !== null;
   window.addEventListener('load', () => {
     navigator.serviceWorker
       .register('/sw.js', { scope: '/' })
@@ -59,11 +62,11 @@ export function registerServiceWorker(onUpdate: (apply: () => void) => void): vo
             updateRequested = true;
             w.postMessage({ type: 'SKIP_WAITING' });
           });
-        if (reg.waiting && navigator.serviceWorker.controller) notify(reg.waiting);
+        if (hadController && reg.waiting) notify(reg.waiting);
         reg.addEventListener('updatefound', () => {
           const w = reg.installing;
           w?.addEventListener('statechange', () => {
-            if (w.state === 'installed' && navigator.serviceWorker.controller) notify(w);
+            if (w.state === 'installed' && hadController) notify(w);
           });
         });
         let reloading = false;

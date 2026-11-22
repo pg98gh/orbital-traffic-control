@@ -33,6 +33,7 @@ export interface Renderer {
   getCamera(): CameraView | null;
   /** Anfrage, bei der nächsten Gelegenheit zu rendern */
   requestRender(): void;
-  onFrame(cb: (t: number) => void): void;
+  /** Callback nach jedem Renderdurchgang mit dessen Dauer in ms */
+  onFrame(cb: (t: number, durationMs: number) => void): void;
   destroy(): void;
 }

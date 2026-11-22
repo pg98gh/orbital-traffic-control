@@ -24,7 +24,7 @@ export class Map2D implements Renderer {
   private track: Float64Array | null = null;
   private observer: [number, number] | null = null;
   private scheduled = false;
-  private frameCb: ((t: number) => void) | null = null;
+  private frameCb: ((t: number, durationMs: number) => void) | null = null;
   private readonly resizeObserver: ResizeObserver;
   private readonly abort = new AbortController();
 
@@ -126,7 +126,7 @@ export class Map2D implements Renderer {
     return null;
   }
 
-  onFrame(cb: (t: number) => void): void {
+  onFrame(cb: (t: number, durationMs: number) => void): void {
     this.frameCb = cb;
   }
 
@@ -135,8 +135,9 @@ export class Map2D implements Renderer {
     this.scheduled = true;
     requestAnimationFrame((t) => {
       this.scheduled = false;
+      const start = performance.now();
       this.draw();
-      this.frameCb?.(t);
+      this.frameCb?.(t, performance.now() - start);
     });
   }
 

@@ -30,7 +30,8 @@ export async function openApp(page: Page, path = '/'): Promise<Collected> {
       );
     });
   });
-  await page.goto(path);
+  // Nicht auf 'load' warten: hängt in manchen Engines an nachgeladenen Ressourcen; die App-Bereitschaft prüft die folgende Assertion
+  await page.goto(path, { waitUntil: 'domcontentloaded' });
   try {
     await expect(page.getByTestId('object-count')).toHaveText(/\d+ Objekte/);
   } catch (err) {

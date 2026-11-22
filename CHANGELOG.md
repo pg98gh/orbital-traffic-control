@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Behoben
+- Qualitätssteuerung maß die Render-Häufigkeit statt der Renderdauer und stufte im requestRenderMode
+  auch schnelle Geräte herab; jetzt Renderdauer-basiert, Software-WebGL startet in „Niedrig“
+- „Neue Version verfügbar“-Hinweis erschien fälschlich beim ersten Besuch
+- Hinweisbanner konnten geöffnete Panels (z. B. den Schließen-Knopf) verdecken
+
 ### Sicherheit
 - Node 24.22.3 (Sicherheitsrelease vom 2026-11-10)
 - Runtime-Image auf minimales, bei jedem Build gepatchtes Debian-13-Root-FS umgestellt (ADR-011):
