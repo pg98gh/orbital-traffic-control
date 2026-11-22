@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Sicherheit
+- Node 24.22.3 (Sicherheitsrelease vom 2026-11-10)
+- Runtime-Image auf minimales, bei jedem Build gepatchtes Debian-13-Root-FS umgestellt (ADR-011):
+  behebt veraltete `ca-certificates`/`tzdata` und glibc-Lücken mit verfügbarem Fix
+- ESLint 10.15.0 / typescript-eslint 8.73.0: `minimatch` 11.0.9 (CVE-2026-118764)
+- CI blockiert Image-Lücken ab MEDIUM (mit Fix) und npm-Lücken ab „moderate“, auch in Dev-Abhängigkeiten
+
 ## [1.0.0] – unveröffentlicht
 
 ### Neu

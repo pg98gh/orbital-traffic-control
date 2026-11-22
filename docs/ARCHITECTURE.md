@@ -140,7 +140,7 @@ Format: `### ADR-NNN: Titel` · Datum · Kontext · Entscheidung · Konsequenzen
 ### ADR-007: Node 24 LTS, TypeScript 6.0, pnpm 10
 - **Datum:** 2026-11-10
 - **Kontext:** Node 26 ist erst seit Ende Oktober 2026 LTS; TypeScript 7 (nativ) wird von typescript-eslint noch nicht unterstützt (Peer-Range < 6.1); pnpm 11/12 sind neu.
-- **Entscheidung:** Konservativ: Node 24.22.2 (LTS bis 04/2028, `.nvmrc`), TypeScript 6.0.3, pnpm 10.28.0. Upgrades per Dependabot mit 3 Tagen Wartezeit.
+- **Entscheidung:** Konservativ: Node 24 LTS (zuletzt 24.22.3, LTS bis 04/2028, `.nvmrc`), TypeScript 6.0.3, pnpm 10.28.0. Upgrades per Dependabot mit 3 Tagen Wartezeit.
 - **Konsequenzen:** Bewährte Toolchain; Upgrade auf Node 26/TS 7 als eigener PR, sobald das Ökosystem nachzieht.
 
 ### ADR-008: Mitgelieferter Fallback-Snapshot nur aus echten Production-Daten
@@ -155,8 +155,14 @@ Format: `### ADR-NNN: Titel` · Datum · Kontext · Entscheidung · Konsequenzen
 - **Entscheidung:** Einzige Ausnahme `POST /api/csp-report`: Körper ≤ 16 KB, nur die verletzte Direktive wird gezählt (Prometheus) und gesampelt geloggt (max. 20/min), keine IP, kein User-Agent, keine Dokument-URL. Rate-Limit greift auch hier.
 - **Konsequenzen:** Eingetragen unter SECURITY.md „Ausnahmen“.
 
-### ADR-010: Runtime-Image ohne System-OpenSSL (`distroless/base-nossl`)
+### ADR-010: Runtime-Image ohne System-OpenSSL (`distroless/base-nossl`) – abgelöst durch ADR-011
 - **Datum:** 2026-11-10
 - **Kontext:** Trivy meldete im Basisimage `distroless/cc-debian12` eine HIGH-Lücke in `libssl3` (CVE-2026-84782); das aktuelle distroless-Image enthielt den Fix noch nicht. Node bindet OpenSSL statisch ein und nutzt die System-libssl nicht.
 - **Entscheidung:** Runtime auf `gcr.io/distroless/base-nossl-debian12:nonroot` (per Digest). Die einzigen weiteren dynamischen Abhängigkeiten von `node` (`libstdc++.so.6`, `libgcc_s.so.1`) werden aus dem gepinnten Node-Build-Image kopiert.
 - **Konsequenzen:** Weniger Angriffsfläche, keine Abhängigkeit vom distroless-Patchzyklus für OpenSSL. Die kopierten Bibliotheken stehen nicht in der dpkg-Datenbank und werden von Trivy nicht erfasst; sie folgen den Updates des Node-Basisimages (Dependabot `docker`).
+
+### ADR-011: Eigenes minimales Runtime-Root-FS statt distroless; CVE-Gate ab MEDIUM
+- **Datum:** 2026-11-22
+- **Kontext:** Auch nach ADR-010 meldete Trivy im distroless-Basisimage (Debian 12) veraltete Pakete mit verfügbarem Fix (`ca-certificates`, `tzdata`) und rund 30 glibc-Lücken. Das Debian-13-distroless-Image enthielt ebenfalls ein glibc ohne die bereits veröffentlichten Sicherheitsupdates (`2.41-12+deb13u4` statt `deb13u5`). Node 24.22.3 ist ein Sicherheitsrelease; das Image nutzte 24.22.2.
+- **Entscheidung:** Das Runtime-Image ist `FROM scratch` mit einem im Dockerfile gebauten Root-FS aus `debian:trixie-slim` (per Digest): `apt-get upgrade` mit den Sicherheitsupdates zum Build-Zeitpunkt (bei fehlendem Paketindex bricht der Build ab, `APT_STRICT=true`), davon nur die Bibliotheken, die `ldd node` liefert (glibc, libstdc++, libgcc_s), dazu dpkg-Metadaten, `os-release` und `debian_version`, damit Trivy die Pakete weiter erkennt. Keine Shell, kein Paketmanager, keine System-OpenSSL, keine `ca-certificates`/`tzdata` (Node enthält Mozilla-Root-Zertifikate und ICU-Zeitzonendaten). Node 24.22.3. In CI blockieren Image-Lücken ab MEDIUM mit verfügbarem Fix sowie npm-Lücken ab „moderate“ (auch Dev-Abhängigkeiten).
+- **Konsequenzen:** Jeder Build enthält die zu diesem Zeitpunkt verfügbaren Debian-Sicherheitsupdates, unabhängig vom distroless-Zyklus; Builds sind dadurch nicht bitgleich reproduzierbar (Basis-Digest bleibt gepinnt). Lücken ohne verfügbaren Fix (Status „affected“) bleiben sichtbar, blockieren aber nicht. Lokale Builds hinter einem Proxy: `--build-arg APT_HTTPS=true --secret id=extra_ca,src=…`; `APT_STRICT=false` nur, wenn `debian-security` nicht erreichbar ist – solche Images nie ausliefern.

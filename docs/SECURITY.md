@@ -83,7 +83,7 @@ Cross-Origin-Resource-Policy: same-origin
 
 - Neue Abhängigkeit nur mit Begründung (Zweck, Größe, Wartung, Lizenz, bekannte CVEs)
 - Erlaubte Lizenzen: MIT, BSD, Apache-2.0, ISC, MPL-2.0 (Datei-Copyleft beachten). Alles andere → Mensch fragen
-- `pnpm audit --prod` in CI: hohe/kritische Befunde blockieren den Merge
+- `pnpm audit` in CI: Befunde ab „moderate“ blockieren den Merge – für ausgelieferte und für Dev-Abhängigkeiten
 - `pnpm install` mit `--frozen-lockfile`; Postinstall-Scripts standardmäßig deaktivieren, nur explizit erlaubte Pakete (`onlyBuiltDependencies`)
 
 ## Repo-Schutz
@@ -100,7 +100,7 @@ Cross-Origin-Resource-Policy: same-origin
 
 ## Container & Kubernetes
 
-- Image distroless, ohne Shell und Paketmanager, Basis-Images per Digest gepinnt, Trivy-Scan in CI
+- Image `FROM scratch` mit minimalem Root-FS (nur die von Node geladenen Bibliotheken, bei jedem Build mit Debian-Sicherheitsupdates), ohne Shell und Paketmanager, Basis-Images per Digest gepinnt, Trivy-Scan in CI blockiert ab MEDIUM bei verfügbarem Fix (ADR-011)
 - Pods: `runAsNonRoot`, UID 65532, `readOnlyRootFilesystem`, alle Capabilities entfernt, `seccompProfile: RuntimeDefault`, kein ServiceAccount-Token
 - Server mountet das Datenvolume read-only; nur der Ingest schreibt
 - NetworkPolicies: default deny; Server nur vom Ingress-Controller (Metriken nur aus dem Monitoring-Namespace), kein Egress;

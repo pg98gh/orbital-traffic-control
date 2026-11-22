@@ -47,7 +47,11 @@ jobs:
           APP_VERSION: ${{ github.sha }}
       - run: pnpm size
       - name: Abhängigkeiten auf bekannte Schwachstellen prüfen
-        run: pnpm audit --prod --audit-level high
+        run: |
+          # Ausgelieferte Abhängigkeiten: ab „moderate“ blockierend
+          pnpm audit --prod --audit-level moderate
+          # Build-/Test-Werkzeuge (laufen in CI mit Repo-Zugriff): ebenfalls ab „moderate“
+          pnpm audit --audit-level moderate
       - name: Lizenzen der ausgelieferten Abhängigkeiten prüfen
         run: node scripts/license-check.mjs apps/web/dist/licenses.txt
       - name: Secret-Scan (Repository-Historie und Build-Artefakte)
@@ -151,6 +155,7 @@ jobs:
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: otc:ci
-          severity: HIGH,CRITICAL
+          # Jede Lücke ab MEDIUM, für die es einen Fix gibt, blockiert (ADR-011)
+          severity: MEDIUM,HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: '1'

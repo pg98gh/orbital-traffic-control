@@ -1,13 +1,14 @@
 # syntax=docker/dockerfile:1.7
 # Orbital Traffic Control – ein Image für Web-Server (apps/server) und Ingest-CronJob (apps/ingest).
-# Basis-Images per Digest gepinnt (Renovate/Dependabot aktualisiert sie).
-
-ARG NODE_IMAGE=node:24.22.2-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9
-# base-nossl: ohne System-OpenSSL (Node bringt OpenSSL statisch mit; weniger Angriffsfläche, ADR-010)
-ARG RUNTIME_IMAGE=gcr.io/distroless/base-nossl-debian12:nonroot@sha256:be40c00dfabd86576d92666e87e406714d5618342de1a0c213ad232de255172e
+# Basis-Images per Digest gepinnt, direkt in den FROM-Zeilen (Dependabot aktualisiert sie).
+#
+# Laufzeit-Image (ADR-011): kein vorgefertigtes Basisimage, sondern ein minimales Root-FS aus
+# debian:trixie-slim mit den Sicherheitsupdates zum Build-Zeitpunkt. Enthalten sind nur die
+# Bibliotheken, die `node` tatsächlich lädt (glibc, libstdc++, libgcc_s) – keine Shell, kein
+# Paketmanager, keine System-OpenSSL, keine ca-certificates/tzdata (Node bringt beides mit).
 
 # ---------- Build ----------
-FROM ${NODE_IMAGE} AS build
+FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS build
 ENV PNPM_HOME=/pnpm CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 # Optionales Zusatz-CA-Zertifikat für Build-Umgebungen hinter TLS-Proxys:
 #   docker build --secret id=extra_ca,src=/pfad/ca.crt …  (wird nicht ins Image übernommen)
@@ -47,21 +48,53 @@ RUN mkdir -p /out/app/server /out/app/ingest /out/app/web /out/data \
  && find /out/app/web -name '*.map.gz' -delete && find /out/app/web -name '*.map.br' -delete \
  && printf '{"type":"module"}\n' > /out/app/package.json
 
-# Einzige dynamische Abhängigkeiten von node außer glibc: libstdc++ und libgcc_s (architekturunabhängig ermittelt)
-RUN for lib in libstdc++.so.6 libgcc_s.so.1; do \
-      path=$(ldconfig -p | awk -v n="$lib" '$1 == n { print $NF; exit }'); \
-      test -n "$path"; mkdir -p "/out/libs$(dirname "$path")"; cp -L "$path" "/out/libs$path"; \
-    done
+# ---------- Minimales Root-FS mit aktuellen Sicherheitsupdates ----------
+FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS rootfs
+# APT_STRICT=true: Build schlägt fehl, wenn ein Paketindex (z. B. debian-security) nicht geladen
+# werden kann – so landet nie unbemerkt ein ungepatchtes glibc im Image.
+# APT_HTTPS=true: Spiegel per HTTPS (für Build-Umgebungen hinter Proxys, mit --secret id=extra_ca).
+ARG APT_STRICT=true
+ARG APT_HTTPS=false
+RUN --mount=type=secret,id=extra_ca,required=false \
+    set -eu; \
+    if [ "$APT_HTTPS" = true ]; then \
+      sed -i 's#http://#https://#g' /etc/apt/sources.list.d/debian.sources; \
+      if [ -f /run/secrets/extra_ca ]; then mkdir -p /etc/ssl/certs; cp /run/secrets/extra_ca /etc/ssl/certs/ca-certificates.crt; fi; \
+    fi; \
+    strict=""; if [ "$APT_STRICT" = true ]; then strict="-o APT::Update::Error-Mode=any"; fi; \
+    apt-get update $strict; \
+    DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends upgrade; \
+    DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends install libc6 libstdc++6 libgcc-s1; \
+    rm -rf /var/lib/apt/lists/* /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /usr/local/bin/node /usr/local/bin/node
+RUN set -eu; \
+    mkdir -p /rootfs/etc /rootfs/tmp /rootfs/home/nonroot /rootfs/var/lib/dpkg/status.d /rootfs/usr/lib; \
+    # Genau die Bibliotheken, die node lädt (inkl. Dynamic Loader), architekturunabhängig aus ldd
+    for lib in $(ldd /usr/local/bin/node | awk '/=>/ { print $3 } !/=>/ && $1 ~ /^\// { print $1 }'); do \
+      cp -L --parents "$lib" /rootfs/; \
+    done; \
+    # Paket-Metadaten, damit Scanner (Trivy) die Versionen weiterhin erkennen
+    for pkg in libc6 libstdc++6 libgcc-s1; do dpkg-query -s "$pkg" > "/rootfs/var/lib/dpkg/status.d/$pkg"; done; \
+    cp /etc/os-release /rootfs/etc/os-release; cp /usr/lib/os-release /rootfs/usr/lib/os-release; \
+    cp /etc/debian_version /rootfs/etc/debian_version; \
+    printf 'root:x:0:0:root:/root:/sbin/nologin\nnonroot:x:65532:65532:nonroot:/home/nonroot:/sbin/nologin\n' > /rootfs/etc/passwd; \
+    printf 'root:x:0:\nnonroot:x:65532:\n' > /rootfs/etc/group; \
+    printf 'hosts: files dns\n' > /rootfs/etc/nsswitch.conf; \
+    chmod 1777 /rootfs/tmp; chown 65532:65532 /rootfs/home/nonroot; \
+    # Selbsttest: node startet im fertigen Root-FS ohne weitere Bibliotheken
+    cp /usr/local/bin/node /rootfs/node-selftest; \
+    chroot /rootfs /node-selftest -e "process.exit(require('node:crypto').getHashes().length > 0 ? 0 : 1)"; \
+    rm /rootfs/node-selftest
 
 # ---------- Laufzeit ----------
-FROM ${RUNTIME_IMAGE} AS runtime
+FROM scratch AS runtime
 ARG APP_VERSION=dev
 LABEL org.opencontainers.image.title="orbital-traffic-control" \
       org.opencontainers.image.description="Echtzeit-Globus aller Objekte im Erdorbit (Web-Server + Ingest)" \
       org.opencontainers.image.source="https://github.com/pg98gh/orbital-traffic-control" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="${APP_VERSION}"
-COPY --from=build /out/libs/ /
+COPY --from=rootfs /rootfs/ /
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
 COPY --from=build --chown=65532:65532 /out/app /app
 COPY --from=build --chown=65532:65532 /out/data /data

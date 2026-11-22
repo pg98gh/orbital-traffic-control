@@ -7,7 +7,7 @@
 
 | Baustein | Umsetzung |
 |---|---|
-| Container-Image | `ghcr.io/pg98gh/orbital-traffic-control` – distroless, non-root (UID 65532), read-only Root-FS, `linux/amd64` + `linux/arm64`, SBOM + Build-Provenance-Attestierung |
+| Container-Image | `ghcr.io/pg98gh/orbital-traffic-control` – `FROM scratch` mit minimalem, bei jedem Build gepatchtem Debian-13-Root-FS (nur glibc/libstdc++/libgcc, ADR-011), non-root (UID 65532), read-only Root-FS, `linux/amd64` + `linux/arm64`, SBOM + Build-Provenance-Attestierung |
 | Web + API | Deployment `<release>-server`, ≥ 2 Replikas, RollingUpdate `maxUnavailable: 0`, PodDisruptionBudget, optional HPA |
 | Ingest | CronJob `<release>-ingest` (`17 */2 * * *`, UTC), `concurrencyPolicy: Forbid`, `backoffLimit: 0`; erster Lauf als Helm-Hook nach `install` |
 | Speicher | PVC `<release>-data` (k3s: `local-path`), bleibt bei `helm uninstall` erhalten |
@@ -51,10 +51,10 @@ Ausfall des Ursprungs weiter (`stale-if-error`) – und/oder ein zweiter Node mi
 
 ### `ci.yml` (jeder PR, Push auf `master`, auch als Baustein der anderen Workflows)
 1. `pnpm install --frozen-lockfile` → lint → typecheck → test (Coverage-Schwellen, ohne Netzwerk) → build → size
-2. `pnpm audit --prod --audit-level high`, Lizenzprüfung (`scripts/license-check.mjs`), gitleaks über Historie und alle `dist/`
+2. `pnpm audit --audit-level moderate` (ausgelieferte und Dev-Abhängigkeiten), Lizenzprüfung (`scripts/license-check.mjs`), gitleaks über Historie und alle `dist/`
 3. Playwright-E2E: chromium, firefox, webkit, Pixel 7, iPhone 14, iPad
 4. Helm: `lint --strict` (Standard-, Voll- und Umgebungs-Values) + kubeconform gegen die Kubernetes-Schemas
-5. Image: Build, Smoke-Test des Containers (read-only, ohne Capabilities), Trivy-Scan (HIGH/CRITICAL blockieren)
+5. Image: Build, Smoke-Test des Containers (read-only, ohne Capabilities), Trivy-Scan (jede Lücke ab MEDIUM mit verfügbarem Fix blockiert)
 
 ### `deploy-staging.yml` (Push auf `master`)
 1. `ci.yml`
