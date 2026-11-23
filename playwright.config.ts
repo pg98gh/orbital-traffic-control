@@ -8,7 +8,8 @@ const chromiumLaunch = { args: chromiumArgs, ...(executablePath ? { executablePa
 
 export default defineConfig({
   testDir: 'e2e',
-  timeout: 60_000,
+  // CI-Runner rendern WebGL ohne GPU (Software-Rasterisierung) – großzügiger, aber fester Rahmen
+  timeout: process.env.CI ? 90_000 : 60_000,
   expect: { timeout: 20_000 },
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
@@ -24,7 +25,8 @@ export default defineConfig({
     command: 'node scripts/e2e-server.mjs',
     url: `http://127.0.0.1:${PORT}/api/health`,
     reuseExistingServer: !process.env.CI,
-    timeout: 60_000,
+    // CI-Runner rendern WebGL ohne GPU (Software-Rasterisierung) – großzügiger, aber fester Rahmen
+    timeout: process.env.CI ? 90_000 : 60_000,
     env: { E2E_PORT: String(PORT) },
   },
   projects: [

@@ -12,7 +12,7 @@
 
 ## Qualitätsstufen
 
-Automatische Wahl beim Start (Software-WebGL wie llvmpipe/SwiftShader → „Niedrig“), danach lastgesteuert über die mittlere **Renderdauer** der letzten 8 Frames (> 33 ms → eine Stufe herab, 5 s Abkühlzeit). Die Bildrate selbst ist im `requestRenderMode` kein Leistungsmaß, weil nur bei Änderungen gerendert wird. Nutzer kann manuell überschreiben.
+Automatische Wahl beim Start (Software-WebGL wie llvmpipe/SwiftShader → „Niedrig“), danach lastgesteuert über die mittlere **Renderdauer** der letzten 8 Frames (> 33 ms → eine Stufe herab; liegt der Median der letzten 3 Frames über 200 ms, sofort; 5 s Abkühlzeit). Die Bildrate selbst ist im `requestRenderMode` kein Leistungsmaß, weil nur bei Änderungen gerendert wird. Nutzer kann manuell überschreiben.
 
 | Stufe | Kriterium | Objekte | Auflösung | Effekte |
 |---|---|---|---|---|

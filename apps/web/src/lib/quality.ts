@@ -83,6 +83,8 @@ export function tierSettings(
  * herabgesetzt (high→medium→low). Nie automatisch nach oben (kein Flattern), nie automatisch nach 2D.
  */
 export const FRAME_BUDGET_MS = 1000 / 30;
+/** Ab dieser Renderdauer (Median der letzten 3 Frames) sofort abstufen: Hauptthread praktisch blockiert */
+export const SEVERE_FRAME_MS = 200;
 
 export class FpsGovernor {
   private durations: number[] = [];
@@ -105,10 +107,19 @@ export class FpsGovernor {
     return this.durations.reduce((a, b) => a + b, 0) / this.durations.length;
   }
 
+  /** Median der letzten 3 Frames (robust gegen einzelne Ausreißer wie Shader-Kompilierung) */
+  private recentMedianMs(): number | null {
+    if (this.durations.length < 3) return null;
+    const last = this.durations.slice(-3).sort((a, b) => a - b);
+    return last[1] ?? null;
+  }
+
   suggest(current: QualityTier, t: number): QualityTier {
+    if (t - this.lastChange < this.cooldownMs) return current;
     const avg = this.averageMs();
-    if (avg === null || t - this.lastChange < this.cooldownMs || avg <= FRAME_BUDGET_MS)
-      return current;
+    const median = this.recentMedianMs();
+    const severe = median !== null && median > SEVERE_FRAME_MS;
+    if (!severe && (avg === null || avg <= FRAME_BUDGET_MS)) return current;
     const next: QualityTier =
       current === 'high' ? 'medium' : current === 'medium' ? 'low' : current;
     if (next !== current) {

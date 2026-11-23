@@ -31,7 +31,14 @@ export async function openApp(page: Page, path = '/'): Promise<Collected> {
     });
   });
   // Nicht auf 'load' warten: hängt in manchen Engines an nachgeladenen Ressourcen; die App-Bereitschaft prüft die folgende Assertion
-  await page.goto(path, { waitUntil: 'domcontentloaded' });
+  try {
+    await page.goto(path, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  } catch (err) {
+    throw new Error(
+      `${(err as Error).message}\nBrowser-Fehler bei der Navigation:\n${[...collected.errors, ...diagnostics].slice(0, 20).join('\n')}`,
+      { cause: err },
+    );
+  }
   try {
     await expect(page.getByTestId('object-count')).toHaveText(/\d+ Objekte/);
   } catch (err) {

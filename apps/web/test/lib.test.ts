@@ -203,6 +203,15 @@ describe('Qualitätsstufen', () => {
     expect(g.suggest('low', 200_000)).toBe('low'); // nie automatisch nach 2D
     g.frame(Number.NaN);
     g.frame(-1);
+    // Sehr langsame Frames: Abstufung bereits nach 3 Messwerten (Median), Ausreißer allein genügt nicht
+    const fast = new FpsGovernor(8, 5000);
+    fast.frame(900);
+    fast.frame(10);
+    fast.frame(12);
+    expect(fast.suggest('high', 1000)).toBe('high');
+    fast.frame(400);
+    fast.frame(450);
+    expect(fast.suggest('high', 1000)).toBe('medium');
     g.reset();
     expect(g.averageMs()).toBeNull();
   });
