@@ -10,7 +10,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # github.workflow ist bei Aufruf per workflow_call der Name des aufrufenden Workflows → keine
+  # gegenseitige Verdrängung zwischen „CI“ und der in „Deploy Staging“/„Release“ eingebundenen CI
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
