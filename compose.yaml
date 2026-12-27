@@ -1,0 +1,136 @@
+# Lokale, produktionsnahe Umgebung in Containern (gleiches Image wie in Kubernetes):
+#   docker compose up --build          → http://localhost:8080  (synthetische Fixtures, kein Internet)
+#   docker compose run --rm ingest     → weiterer Ingest-Lauf
+#   docker compose --profile e2e run --rm e2e   → Playwright-E2E (Chromium), hermetisch im Container
+#   docker compose down -v             → alles inkl. Daten entfernen
+#
+# Härtung wie im Helm-Chart: read-only Root-FS, keine Capabilities, no-new-privileges, UID 65532,
+# Ressourcenlimits. Fixtures und Ingest laufen ganz ohne Netzwerk (network_mode: none).
+name: otc
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  user: '65532:65532'
+  tmpfs:
+    - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+  pids_limit: 128
+  mem_limit: 256m
+  cpus: 1.0
+  init: false
+
+x-image: &image
+  image: ${OTC_IMAGE:-otc:local}
+  build:
+    context: .
+    target: runtime
+    args:
+      APP_VERSION: ${APP_VERSION:-compose}
+
+services:
+  # Synthetische OMM-Fixtures (Build-Stage mit Repo + Node), ersetzt den Abruf bei CelesTrak
+  fixtures:
+    build:
+      context: .
+      target: fixtures
+    image: otc:fixtures
+    <<: *hardening
+    volumes:
+      - fixtures:/fixtures
+    network_mode: none
+    restart: 'no'
+
+  ingest:
+    <<: [*image, *hardening]
+    command: ['/app/ingest/cli.js']
+    environment:
+      ENVIRONMENT: local
+      SOURCE_FIXTURE_DIR: /fixtures
+      MIN_INTERVAL_MINUTES: '0'
+    volumes:
+      - data:/data
+      - fixtures:/fixtures:ro
+    network_mode: none
+    depends_on:
+      fixtures:
+        condition: service_completed_successfully
+    restart: 'no'
+    mem_limit: 512m
+    healthcheck:
+      disable: true
+
+  server:
+    <<: [*image, *hardening]
+    environment:
+      ENVIRONMENT: local
+      NOINDEX: 'true'
+      ACCESS_LOG: 'true'
+      TRUST_PROXY_HOPS: '0'
+      # Kein TLS lokal: sonst lädt WebKit Skripte per https (SECURITY.md, A-6)
+      CSP_UPGRADE_INSECURE_REQUESTS: 'false'
+    volumes:
+      - data:/data:ro
+    ports:
+      - '127.0.0.1:${OTC_PORT:-8080}:8080'
+    networks: [web]
+    depends_on:
+      ingest:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    stop_grace_period: 15s
+    healthcheck:
+      test:
+        - CMD
+        - /usr/local/bin/node
+        - -e
+        - "fetch('http://127.0.0.1:9090/readyz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  # Playwright-E2E im offiziellen Image (Version = @playwright/test in package.json).
+  # Arbeitet auf einer Kopie des Repos (Quelle read-only), startet den E2E-Server selbst
+  # (127.0.0.1 = sicherer Kontext für Service Worker). Ohne Capabilities, eigener IPC-Namespace,
+  # lokale Secrets (.env*, .dev.vars) werden nicht in den Container kopiert. Braucht Netz (pnpm install).
+  e2e:
+    profiles: [e2e]
+    image: mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27
+    user: pwuser
+    working_dir: /tmp
+    environment:
+      CI: 'true'
+      HOME: /tmp/home
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      COREPACK_HOME: /tmp/corepack
+    command:
+      - bash
+      - -euc
+      - |
+        mkdir -p "$$HOME" /tmp/bin /tmp/work && cd /tmp/work
+        tar -C /src --exclude=node_modules --exclude=dist --exclude=.data --exclude=.git \
+          --exclude=.env --exclude='.env.*' --exclude=.dev.vars --exclude=.claude/settings.local.json \
+          --exclude=playwright-report --exclude=test-results -cf - . | tar -C /tmp/work -m -xf -
+        corepack enable --install-directory /tmp/bin && export PATH=/tmp/bin:$$PATH
+        pnpm install --frozen-lockfile
+        pnpm build
+        pnpm exec playwright test --project=$${E2E_PROJECT:-chromium} --trace off
+    volumes:
+      - .:/src:ro
+    tmpfs:
+      - /tmp:size=5g,exec,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    shm_size: 1gb
+    mem_limit: 6g
+    cpus: 4.0
+    pids_limit: 4096
+
+networks:
+  web:
+    driver: bridge
+
+volumes:
+  data:
+  fixtures:

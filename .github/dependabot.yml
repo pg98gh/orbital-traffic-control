@@ -16,3 +16,15 @@ updates:
     directory: /
     schedule: { interval: weekly }
     cooldown: { default-days: 3 }
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 3 }
+  # Werkzeug-Images für scripts/docker-checks.sh (Trivy, gitleaks, OSV-Scanner, Helm, kubeconform, hadolint …)
+  - package-ecosystem: docker
+    directory: /scripts/tools
+    schedule: { interval: weekly }
+    cooldown: { default-days: 3 }
+    groups:
+      security-tools:
+        patterns: ['*']

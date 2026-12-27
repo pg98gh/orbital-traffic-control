@@ -55,6 +55,31 @@ Ausfall des Ursprungs weiter (`stale-if-error`) – und/oder ein zweiter Node mi
 3. Playwright-E2E: chromium, firefox, webkit, Pixel 7, iPhone 14, iPad
 4. Helm: `lint --strict` (Standard-, Voll- und Umgebungs-Values) + kubeconform gegen die Kubernetes-Schemas
 5. Image: Build, Smoke-Test des Containers (read-only, ohne Capabilities), Trivy-Scan (jede Lücke ab MEDIUM mit verfügbarem Fix blockiert)
+6. Infrastruktur-Lint (`scripts/docker-checks.sh lint-infra trivy osv`): hadolint, shellcheck, actionlint, zizmor (Workflow-Sicherheit: Script-Injection, Token-Rechte, Credential-Persistenz), Trivy-Dateisystem-Scan (Lockfile, Secrets, Fehlkonfiguration; Ausnahmen nur in `.trivyignore.yaml`, siehe SECURITY.md A-7) und OSV-Scanner als zweite CVE-Datenbank
+
+### `code-scanning.yml` (Push, PR, wöchentlich) – nur bei öffentlichem Repository bzw. aktivem GitHub Advanced Security
+CodeQL (`javascript-typescript`, `actions`, Suite `security-extended`), Dependency Review in PRs (blockiert ab „moderate“), OpenSSF Scorecard.
+Für private Repositories persönlicher Konten bietet GitHub diese Dienste nicht an; die Jobs werden dann übersprungen.
+
+### Dependabot (`.github/dependabot.yml`, wöchentlich, 3 Tage Wartezeit)
+npm, GitHub Actions, `Dockerfile`, `compose.yaml` und die Werkzeug-Images in `scripts/tools/Dockerfile` (Trivy, gitleaks,
+OSV-Scanner, Helm, kubeconform, hadolint, shellcheck, actionlint, zizmor; gruppiert). Vom Menschen in den Repo-Einstellungen
+einzuschalten: „Dependabot alerts“ und „Dependabot security updates“ (Sicherheits-PRs sofort, unabhängig vom Wochenplan).
+
+### `security-scheduled.yml` (wöchentlich, Montag 04:17 UTC, manuell auslösbar)
+Findet **neue** Schwachstellen ohne Code-Änderung: `pnpm audit` (ab „low“), ausstehende Node-Sicherheitsreleases gegenüber `.nvmrc`,
+frisch gebautes Image (aktuelle Debian-Updates) + Trivy, gitleaks, Helm/kubeconform, Infrastruktur-Lint. Rot → `dependency-cve-auditor`
+bzw. Dependabot-PR (npm, Actions, Dockerfile, compose).
+
+### Containerisierte Prüfungen (`scripts/docker-checks.sh`)
+Alle Werkzeuge laufen in per Digest gepinnten Containern (ohne Capabilities, `no-new-privileges`, Repo read-only), lokal und in CI identisch:
+`app` (Dockerfile-Target `check`: lint, typecheck, test, size), `image` (Runtime-Image + Compose-Stack + Smoke-Test), `trivy`, `osv`, `gitleaks`,
+`helm`, `lint-infra`. Die Werkzeug-Versionen stehen ausschließlich in `scripts/tools/Dockerfile` (Tag + Digest). Hinter TLS-Proxys: `DOCKER_BUILD_ARGS="--build-arg APT_HTTPS=true --secret id=extra_ca,src=…"` und `EXTRA_CA_FILE=…`.
+
+### Lokale Umgebung (`compose.yaml`)
+`docker compose up --build` startet Fixtures → Ingest → Server mit demselben Image und denselben Härtungen wie Kubernetes
+(read-only, `cap_drop: ALL`, `no-new-privileges`, UID 65532, Limits, Healthcheck auf `/readyz`, Port nur auf 127.0.0.1).
+`docker compose --profile e2e run --rm e2e` führt die Playwright-Tests im offiziellen Playwright-Image auf einer Repo-Kopie aus.
 
 ### `deploy-staging.yml` (Push auf `master`)
 1. `ci.yml`

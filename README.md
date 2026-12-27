@@ -23,16 +23,32 @@ pnpm dev:server               # http://localhost:8080
 
 Frontend mit Hot Reload: `pnpm dev` (http://localhost:5173, leitet `/api` an den Server weiter).
 
+### Alles in Containern (nur Docker nötig)
+
+```bash
+docker compose up --build                      # Fixtures → Ingest → Server, http://localhost:8080
+docker compose --profile e2e run --rm e2e      # Playwright-E2E (Chromium) im offiziellen Image
+scripts/docker-checks.sh                       # alle Prüfungen: lint, Tests, Helm, Trivy, gitleaks, hadolint …
+```
+
+Der Stack nutzt dasselbe gehärtete Image wie Kubernetes (read-only, ohne Capabilities, UID 65532) und
+synthetische Daten – kein Zugriff auf CelesTrak.
+
 ## Qualität
 
 ```bash
 pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm size
 pnpm exec playwright install chromium && pnpm test:e2e --project=chromium
+scripts/docker-checks.sh app helm trivy        # dieselben Prüfungen containerisiert
 ```
+
+Regelmäßige Sicherheits-Audits: `/security-audit` in Claude Code (Agents in `.claude/agents/`) und der
+wöchentliche Workflow `security-scheduled.yml`.
 
 ## Deployment
 
-- Container: `docker build -t otc:local .`
+- Container: `docker build -t otc:local .` (Targets: `runtime` = Standard, `check` = alle Prüfungen, `fixtures`)
+- Lokal produktionsnah: `docker compose up --build` ([`compose.yaml`](compose.yaml))
 - Kubernetes: Helm-Chart [`deploy/helm/otc`](deploy/helm/otc/README.md)
 - AWS-VPS (EC2/Lightsail) von null an: [`deploy/aws/README.md`](deploy/aws/README.md)
 - Umgebungen, Pipelines, Rollback: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)

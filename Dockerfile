@@ -8,7 +8,7 @@
 # Paketmanager, keine System-OpenSSL, keine ca-certificates/tzdata (Node bringt beides mit).
 
 # ---------- Build ----------
-FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS build
+FROM node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS build
 ENV PNPM_HOME=/pnpm CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 # Optionales Zusatz-CA-Zertifikat für Build-Umgebungen hinter TLS-Proxys:
 #   docker build --secret id=extra_ca,src=/pfad/ca.crt …  (wird nicht ins Image übernommen)
@@ -48,13 +48,24 @@ RUN mkdir -p /out/app/server /out/app/ingest /out/app/web /out/data \
  && find /out/app/web -name '*.map.gz' -delete && find /out/app/web -name '*.map.br' -delete \
  && printf '{"type":"module"}\n' > /out/app/package.json
 
+# ---------- Prüf-Target: docker build --target check . (lint, typecheck, test, size) ----------
+FROM build AS check
+RUN pnpm lint && pnpm typecheck && pnpm test && pnpm size
+
+# ---------- Synthetische Fixtures für docker compose (kein Abruf bei Drittquellen) ----------
+FROM build AS fixtures
+RUN mkdir -p /fixtures && chown 65532:65532 /fixtures
+USER 65532:65532
+ENTRYPOINT ["node", "scripts/make-fixtures.mjs", "--out", "/fixtures", "--epoch", "now"]
+
 # ---------- Minimales Root-FS mit aktuellen Sicherheitsupdates ----------
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS rootfs
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS rootfs
 # APT_STRICT=true: Build schlägt fehl, wenn ein Paketindex (z. B. debian-security) nicht geladen
 # werden kann – so landet nie unbemerkt ein ungepatchtes glibc im Image.
 # APT_HTTPS=true: Spiegel per HTTPS (für Build-Umgebungen hinter Proxys, mit --secret id=extra_ca).
 ARG APT_STRICT=true
 ARG APT_HTTPS=false
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN --mount=type=secret,id=extra_ca,required=false \
     set -eu; \
     if [ "$APT_HTTPS" = true ]; then \

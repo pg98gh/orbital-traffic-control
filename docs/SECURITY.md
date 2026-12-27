@@ -63,12 +63,52 @@ Cross-Origin-Resource-Policy: same-origin
 
 ## API-Härtung (`apps/server`)
 
-- Nur `GET` und `HEAD` erlaubt; alles andere → 405
+- Nur `GET` und `HEAD` erlaubt; alles andere → 405 (Ausnahme A-1)
+- **Keine Konten, Sessions, Cookies oder Admin-Funktionen.** Die API ist absichtlich öffentlich und nur lesend. Query-Strings und Header werden nie als Rechte ausgewertet (kein `?admin=true`, `X-Role`, `X-HTTP-Method-Override`); Betriebsaktionen laufen ausschließlich über Kubernetes-RBAC (`kubectl`/Helm), nie über HTTP. Regressionstest: „Keine versteckten Rechte“ in `apps/server/test/server.test.ts`
+- `POST /api/csp-report`: nur Content-Types `application/csp-report`, `application/reports+json`, `application/json` (sonst 415, CSRF-Schutz gegen Formular-POSTs), Körper ≤ 16 KB (413, auch per `Content-Length` vorab)
+- Eingabegrenzen: URL ≤ 2048 Zeichen (414), Header ≤ 8 KiB und ≤ 50 Stück, Request-Timeout 30 s, strenger HTTP-Parser (kein `insecureHTTPParser`), Host-Header Pflicht
+- Konfiguration: alle Umgebungsvariablen über zod validiert (z. B. `SECURITY_CONTACT` nur `https:`/`mailto:` ohne Steuerzeichen, `APP_VERSION`/`ENVIRONMENT` mit fester Zeichenmenge)
 - Pfad-Parameter (Hash) gegen Regex `^[a-f0-9]{64}$` prüfen, sonst 400; kein Durchreichen von Nutzereingaben an Speicherschlüssel ohne Prüfung (zusätzlich Schlüssel-Whitelist in `FsStorage`)
-- CORS: nur eigene Origins; keine Wildcard
+- CORS: nur eigene Origins bzw. explizit konfigurierte `https://`-Origins; keine Wildcard, kein `null`, keine Credentials
 - Rate Limiting auf `/api/*` pro IP: Traefik-Middleware am Ingress plus Token-Bucket im Server (nur im Arbeitsspeicher, IPs werden nie geloggt)
 - Fehlerantworten ohne Stacktraces oder interne Pfade
 - Der Ingest läuft als eigener Job ohne HTTP-Schnittstelle und ist von außen nicht auslösbar
+
+## Ausgehende Anfragen (SSRF-Schutz)
+
+Nur der Ingest stellt ausgehende Anfragen (Datenquelle, Alarm-Webhook); der Server hat keinen Egress. Jede Ziel-URL durchläuft `apps/ingest/src/urlguard.ts`:
+
+1. **Statisch** beim Laden der Konfiguration: nur `https:`, Port 443, keine Zugangsdaten in der URL, keine IP-Literale aus privaten/reservierten Netzen (inkl. `169.254.169.254`, IPv4-mapped/NAT64-IPv6, Dezimal-/Hex-Schreibweisen), keine internen Namen (`localhost`, `*.svc`, `*.cluster.local`, `*.internal`, Namen ohne Punkt). Datenquelle zusätzlich nur auf `SOURCE_ALLOWED_HOSTS` (Standard `celestrak.org`), Webhook optional auf `ALERT_WEBHOOK_ALLOWED_HOSTS`.
+2. **Bei jeder Verbindung** (`guardedFetch`, node:https mit eigenem `lookup`): Die Adressen, zu denen tatsächlich verbunden wird, müssen öffentlich sein. Prüfung und Verbindung nutzen dieselbe DNS-Antwort, es gibt also kein Zeitfenster für DNS-Rebinding, auch nicht bei Retries. Aufgelöst wird als FQDN, deshalb greifen die Suchdomains des Pods nicht (`kubernetes.default`). Ein Verstoß hält den Ingest an (Alarm „hoch“, RB-1).
+3. **Keine Weiterleitungen**: Quelle `redirect: 'manual'` (3xx → Halt), Webhook `redirect: 'error'`.
+4. **Netzebene**: NetworkPolicy des Ingest sperrt private Netze und den Metadatendienst zusätzlich.
+
+Alarm-Texte werden für Chat-Webhooks neutralisiert (`<`, `>`, `&` → keine `<!channel>`-Erwähnungen oder versteckten Links aus Fehlertexten).
+
+## Abdeckung typischer Lückenklassen KI-generierter Apps
+
+Regelmäßige Prüfung: `/security-audit` (Agents `vibe-flaw-auditor`, `dependency-cve-auditor`, `infra-hardening-auditor`, `ai-permissions-auditor`) und der wöchentliche Workflow `security-scheduled.yml`.
+
+| Klasse | Stand im Projekt | Maschinelle Absicherung |
+|---|---|---|
+| SQL-/Command-Injection | keine Datenbank, keine Prozessaufrufe im App-Code | ESLint `no-restricted-imports` (child_process, vm), Schlüssel-Whitelist `FsStorage` |
+| XSS | nur `textContent`/DOM-API, strikte CSP ohne `unsafe-inline` | ESLint-Verbote für HTML-Senken, `javascript:`-URLs, String-`setTimeout`, URL-Attribute |
+| CSRF | keine Sessions/Cookies; einziger POST mit Content-Type-Allowlist | Server-Tests (415) |
+| SSRF | siehe „Ausgehende Anfragen“ | `urlguard`-Tests, NetworkPolicy |
+| CORS | Allowlist nur `https://`, ohne Credentials | zod-Konfiguration, Server-Tests |
+| RCE | kein `eval`/`new Function`, Image ohne Shell | ESLint, `FROM scratch` |
+| Prompt Injection | keine KI im Laufzeitpfad; Quelldaten gelangen in keine Prompts | Agent `ai-permissions-auditor` |
+| Session-Hijacking | keine Sessions | Test: kein `Set-Cookie` |
+| Offene API-Keys | keine Secrets im Repo/Bundle/Image | gitleaks (History + `dist/`), Trivy-Secret-Scan |
+| Ungeschützte Endpunkte | API öffentlich by design, nur lesend; interner Port nur im Cluster | Tests (405), NetworkPolicy, Service ohne Metrik-Port nach außen |
+| Mass Assignment | Eingaben nur über zod-Schemas mit expliziten Feldern | zod, Tests |
+| Unverifizierte Webhooks | keine eingehenden Webhooks; ausgehender Webhook SSRF-geprüft | `urlguard`-Tests |
+| Öffentliche Buckets | kein Objektspeicher; PVC im Namespace, keine Dotfiles/Maps ausgeliefert | Test „.env wird nicht ausgeliefert“ |
+| Eingabevalidierung | Hash-Regex, Längen-/Größen-/Typ-Limits, zod für Env und Quelldaten | Server-/Ingest-Tests |
+| Upload-Validierung | keine Uploads | jeder neue Body-Endpunkt ist „kritisch“ bis begrenzt + getestet |
+| Zu weite KI-Rechte | Agents nur lesend, Freigaben in `.claude/settings.json` (Mensch) | Agent `ai-permissions-auditor` |
+| Privilege Escalation | UID 65532, keine Capabilities, PSA `restricted`; Deployer-RBAC ohne direktes Pod-Anlegen und ohne exec (Pods nur indirekt über die Chart-Workloads, Restrisiko siehe A-7) | Trivy-Misconfig-Scan, kubeconform |
+| Auth-Bypass (`?admin=true`) | Query-Strings/Header werden nie als Rechte ausgewertet | Test „Keine versteckten Rechte“ |
 
 ## Datenschutz (DSGVO)
 
@@ -84,6 +124,8 @@ Cross-Origin-Resource-Policy: same-origin
 - Neue Abhängigkeit nur mit Begründung (Zweck, Größe, Wartung, Lizenz, bekannte CVEs)
 - Erlaubte Lizenzen: MIT, BSD, Apache-2.0, ISC, MPL-2.0 (Datei-Copyleft beachten). Alles andere → Mensch fragen
 - `pnpm audit` in CI: Befunde ab „moderate“ blockieren den Merge – für ausgelieferte und für Dev-Abhängigkeiten
+- Zweite und dritte CVE-Quelle: OSV-Scanner und Trivy (Lockfile, Image) in CI; wöchentlich erneut ohne Code-Änderung (`security-scheduled.yml`)
+- Updates per Dependabot für npm, Actions, Basis-Images, compose und alle Prüfwerkzeuge (`scripts/tools/Dockerfile`)
 - `pnpm install` mit `--frozen-lockfile`; Postinstall-Scripts standardmäßig deaktivieren, nur explizit erlaubte Pakete (`onlyBuiltDependencies`)
 
 ## Repo-Schutz
@@ -105,6 +147,7 @@ Cross-Origin-Resource-Policy: same-origin
 - Server mountet das Datenvolume read-only; nur der Ingest schreibt
 - NetworkPolicies: default deny; Server nur vom Ingress-Controller (Metriken nur aus dem Monitoring-Namespace), kein Egress;
   Ingest nur DNS + HTTPS ins Internet, private Netze und der Cloud-Metadatendienst (169.254.0.0/16) sind gesperrt
+- Lokal (`compose.yaml`) dieselbe Härtung: read-only, `cap_drop: ALL`, `no-new-privileges`, UID 65532, Ressourcenlimits, `/tmp` mit `noexec,nosuid,nodev`, Ports nur auf 127.0.0.1, Fixtures/Ingest ohne Netzwerk. Ausnahme ist der Dienst `e2e` (Profil `e2e`, nur Tests). Er braucht ein beschreibbares FS und Netz für `pnpm install`, läuft aber ohne Capabilities, mit eigenem IPC-Namespace und Limits, und lokale `.env*`-Dateien werden nicht hineinkopiert
 - AWS: IMDSv2 erzwungen (Hop-Limit 1), Kubernetes-API (6443) nicht öffentlich, verschlüsseltes EBS-Volume
 
 ## Ausnahmen
@@ -118,4 +161,5 @@ _(Jede Abweichung von dieser Datei hier mit Datum, Grund, Umfang und Freigabe ei
 | A-3 | 2026-11-10 | Zusätzlicher Header `X-Frame-Options: DENY` | Schutz für Altbrowser ohne `frame-ancestors`; verschärft nur | – |
 | A-4 | 2026-11-10 | Patch an `@cesium/engine` (ADR-006) | Entfernt Inline-Styles/`<style>`-Injektion und den mitgelieferten Ion-Token, damit die CSP **ohne** `'unsafe-inline'` gilt. gitleaks-Allowlist nur für genau diesen öffentlichen Token in genau dieser Patch-Datei (`.gitleaks.toml`) | ausstehend (Mensch) |
 | A-6 | 2026-11-10 | CSP ohne `upgrade-insecure-requests` **nur** im lokalen E2E-Server (`CSP_UPGRADE_INSECURE_REQUESTS=false`) | Tests laufen über http://127.0.0.1; WebKit stuft sonst auch Loopback-Requests auf https hoch. Standard und alle Kubernetes-Umgebungen: an (Unit-Test prüft das) | – |
+| A-7 | 2026-12-27 | Trivy-Misconfig-Ausnahmen KSV-0048/0049/0056/0113 für `deploy/aws/deployer-rbac.yaml` (`.trivyignore.yaml`) | Der CI-Deployer muss die Objekte des Helm-Charts anlegen/ändern/löschen, Helm speichert Release-Daten als Secrets. Begrenzt auf Namespace `otc`, Pods/Logs/Events/ReplicaSets nur lesend, kein exec/escalate/bind/impersonate, PSA `restricted`, kurzlebige Tokens. **Restrisiko:** Wer das Deployer-Token stiehlt, kann über Deployments/Jobs Pods mit beliebigem Image starten, die Secrets des Namespace (z. B. `otc-alert`) mounten, NetworkPolicies löschen und Secrets lesen. PSA begrenzt nur Privilegien, nicht Datenzugriff. Mittelfristig: `HELM_DRIVER=configmap` und `secrets` aus der Role entfernen. Ausnahmen gelten nur für diese Datei; CVEs werden nie ausgenommen | ausstehend (Mensch) |
 | A-5 | 2026-11-10 | Lizenzen `(MIT AND Zlib)` (pako) und `0BSD` (tslib) | Transitive Abhängigkeiten von CesiumJS; beide permissiv. Liste: `scripts/license-exceptions.json` (CI warnt, bis `approvedBy` gesetzt ist) | ausstehend (Mensch) |

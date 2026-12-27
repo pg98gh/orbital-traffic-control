@@ -9,11 +9,32 @@
 - Hinweisbanner konnten geöffnete Panels (z. B. den Schließen-Knopf) verdecken
 
 ### Sicherheit
+- Node 24.24.0 (Sicherheitsrelease vom 2026-12-07); Basis-Images neu gepinnt
+- `cross-spawn` 7.1.2 (CVE-2026-137197, -137198, -137199), `dompurify` 3.5.2 (CVE-2026-140391, -144292),
+  `minimatch` 11.0.28 (CVE-2026-141514) per eng gefasster `pnpm.overrides`; ESLint 10.17.0, typescript-eslint 8.77.0, Vitest 5.1.2
+- SSRF-Schutz für Datenquelle und Alarm-Webhook (`urlguard`: https/443, keine privaten/internen Ziele, Host-Allowlist,
+  DNS-Rebinding-Prüfung, keine Redirects); unsicheres Ziel hält den Ingest an (ADR-012)
+- CSP-Report-Endpunkt: nur Report-Content-Types (CSRF-Schutz), Größenprüfung vorab; URL-Längenlimit (414), strenger HTTP-Parser
+- Regressionstests gegen Auth-Bypass (`?admin=true`, `X-Role`), Mass Assignment, CORS-Missbrauch
+- ESLint verbietet zusätzliche XSS-/RCE-Senken (`srcdoc`, `parseFromString`, `javascript:`-URLs, `child_process`/`vm` im App-Code …)
+- Deployer-RBAC: Pods, Logs, Events, ReplicaSets nur noch lesend
+- Neue Auditor-Agents (`vibe-flaw-auditor`, `dependency-cve-auditor`, `infra-hardening-auditor`, `ai-permissions-auditor`),
+  Command `/security-audit`, wöchentlicher Workflow `security-scheduled.yml`
 - Node 24.22.3 (Sicherheitsrelease vom 2026-11-10)
 - Runtime-Image auf minimales, bei jedem Build gepatchtes Debian-13-Root-FS umgestellt (ADR-011):
   behebt veraltete `ca-certificates`/`tzdata` und glibc-Lücken mit verfügbarem Fix
 - ESLint 10.15.0 / typescript-eslint 8.73.0: `minimatch` 11.0.9 (CVE-2026-118764)
 - CI blockiert Image-Lücken ab MEDIUM (mit Fix) und npm-Lücken ab „moderate“, auch in Dev-Abhängigkeiten
+
+### Neu
+- `compose.yaml`: gehärteter lokaler Stack (Fixtures → Ingest → Server) und containerisierte E2E-Tests
+- `scripts/docker-checks.sh`: alle Prüfungen (App, Image, Trivy, OSV-Scanner, gitleaks, Helm/kubeconform, hadolint, shellcheck, actionlint, zizmor) in gepinnten Containern; Versionen in `scripts/tools/Dockerfile`, von Dependabot gepflegt
+- CI: zizmor und OSV-Scanner; alle Checkouts mit `persist-credentials: false`; `code-scanning.yml` (CodeQL, Dependency Review, Scorecard – bei öffentlichem Repo)
+- Dependabot zusätzlich für `compose.yaml` und die Prüfwerkzeuge
+- Dockerfile-Targets `check` und `fixtures`
+
+### Verbessert
+- Server lädt Manifest/Snapshot bei parallelen Cache-Misses nur einmal (weniger I/O und Hashing nach Deploys)
 
 ## [1.0.0] – unveröffentlicht
 

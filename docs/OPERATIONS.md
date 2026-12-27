@@ -63,11 +63,12 @@ an den Webhook; die übrigen Alarme kommen aus Prometheus/Alertmanager bzw. dem 
 ### RB-1: Daten veraltet / Ingest schlägt fehl
 1. `/api/health` → `lastIngest.reason` lesen
 2. **Quelle antwortet 403:** Der Ingest hält sich automatisch an (`otc_ingest_halted=1`), zusätzlich Kill-Switch setzen (`deploy/scripts/otc-ops.sh otc otc kill-switch on`). Wahrscheinlich Rate-Limit oder Sperre. Usage-Policy der Quelle erneut lesen, Abrufmuster prüfen, erst nach Klärung mit `clear-halt` und `kill-switch off` wieder einschalten. **Nicht** durch häufigere Versuche „reparieren“.
-3. **Quelle antwortet 301/404:** URL hat sich geändert (Ingest ist automatisch angehalten). Aktuelle Doku der Quelle lesen, `ingest.sourceUrlTemplate`/`ingest.groups` anpassen, PR, danach `clear-halt`.
-4. **Quelle 50x:** abwarten, Ingest versucht es im nächsten Lauf.
-5. **Validierung lehnt ab:** Fixture aus der abgelehnten Antwort erzeugen, analysieren (Formatänderung?), Schema anpassen per PR mit Test.
-6. **Speicherfehler (Volume voll/defekt):** `kubectl -n otc get pvc`, Events prüfen; App läuft mit letztem Snapshot weiter. Notfalls PVC vergrößern (`persistence.size`) bzw. neu anlegen – der nächste Ingest-Lauf stellt die Daten wieder her.
-7. Nutzer sehen automatisch das Datenalter-Banner. Keine manuellen Eingriffe am Frontend nötig.
+3. **Quelle antwortet 301/404:** URL hat sich geändert (Ingest ist automatisch angehalten). Aktuelle Doku der Quelle lesen, `ingest.sourceUrlTemplate`/`ingest.groups` anpassen, PR, danach `clear-halt`. Neuer Host? Zusätzlich `ingest.sourceAllowedHosts` ergänzen.
+4. **„Unsicheres Ziel“ (Ingest angehalten):** Quell- oder Webhook-Host löst auf eine private/interne Adresse auf oder die URL verstößt gegen den SSRF-Schutz (SECURITY.md, „Ausgehende Anfragen“). Möglicher Angriff (DNS-Manipulation) oder Fehlkonfiguration: DNS-Auflösung prüfen, Konfiguration prüfen, erst danach `clear-halt`.
+5. **Quelle 50x:** abwarten, Ingest versucht es im nächsten Lauf.
+6. **Validierung lehnt ab:** Fixture aus der abgelehnten Antwort erzeugen, analysieren (Formatänderung?), Schema anpassen per PR mit Test.
+7. **Speicherfehler (Volume voll/defekt):** `kubectl -n otc get pvc`, Events prüfen; App läuft mit letztem Snapshot weiter. Notfalls PVC vergrößern (`persistence.size`) bzw. neu anlegen – der nächste Ingest-Lauf stellt die Daten wieder her.
+8. Nutzer sehen automatisch das Datenalter-Banner. Keine manuellen Eingriffe am Frontend nötig.
 
 ### RB-2: Web nicht erreichbar
 1. AWS Health Dashboard / Instanzstatus prüfen (Status Checks, CPU-Credits bei t4g)

@@ -1,0 +1,24 @@
+# Begründete Ausnahmen für `trivy fs` (scripts/docker-checks.sh trivy). Jede Ausnahme ist auf eine
+# Datei begrenzt und in docs/SECURITY.md („Ausnahmen“) dokumentiert. Schwachstellen (CVEs) werden
+# hier nie ausgenommen.
+misconfigurations:
+  # A-7: Der CI-Deployer muss die Objekte des Helm-Charts anlegen/ändern/löschen (inkl. Helm-Release-
+  # Secrets). Begrenzung: nur Namespace otc, kein Pod-Erzeugen, kein exec, kein escalate/bind/impersonate,
+  # Namespace mit Pod-Security „restricted“, kurzlebige Tokens.
+  - id: KSV-0048
+    paths: ['deploy/aws/deployer-rbac.yaml']
+    statement: 'A-7: Helm-Deployer verwaltet Deployments/Jobs/CronJobs seines Charts'
+  - id: KSV-0049
+    paths: ['deploy/aws/deployer-rbac.yaml']
+    statement: 'A-7: Helm-Deployer verwaltet die ConfigMaps seines Charts'
+  - id: KSV-0056
+    paths: ['deploy/aws/deployer-rbac.yaml']
+    statement: 'A-7: Helm-Deployer verwaltet Service, Ingress und NetworkPolicies seines Charts'
+  - id: KSV-0113
+    paths: ['deploy/aws/deployer-rbac.yaml']
+    statement: 'A-7: Helm speichert Release-Daten als Secrets (Standard-Treiber)'
+secrets:
+  # A-4: Der Patch ENTFERNT den mitgelieferten Cesium-Ion-Evaluierungstoken (Zeile mit „-“).
+  - id: jwt-token
+    paths: ['patches/@cesium__engine@26.5.0.patch']
+    statement: 'A-4: entfernter Token im pnpm-Patch, nicht im Build enthalten'

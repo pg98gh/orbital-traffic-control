@@ -1,0 +1,5 @@
+# hadolint-Konfiguration (scripts/docker-checks.sh lint-infra)
+ignored:
+  # Bewusst ungepinnt: das Root-FS soll beim Build die jeweils neuesten Debian-Sicherheitsupdates
+  # enthalten (ADR-011). Reproduzierbarkeit kommt über den Basis-Digest + Trivy-Gate in CI.
+  - DL3008

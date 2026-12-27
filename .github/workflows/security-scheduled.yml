@@ -1,0 +1,60 @@
+name: Security (wöchentlich)
+
+# Regelmäßige Prüfung auf NEUE Schwachstellen ohne Code-Änderung: Abhängigkeiten, Basis-Image
+# (frisch gebaut mit aktuellen Debian-Sicherheitsupdates), Secrets, Infrastruktur-Lint.
+# Ein roter Lauf heißt: Update nötig → Agent `dependency-cve-auditor` bzw. Dependabot-PR.
+on:
+  schedule:
+    - cron: '17 4 * * 1' # Montag 04:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-scheduled
+  cancel-in-progress: false
+
+jobs:
+  dependencies:
+    name: npm-Abhängigkeiten und Lizenzen
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --audit-level low
+      - name: Node-Laufzeit auf ausstehende Sicherheitsreleases prüfen
+        run: |
+          pinned="$(cat .nvmrc)"
+          # Neuestes Sicherheitsrelease derselben Major-Version (index.json ist absteigend sortiert)
+          sec="$(curl -fsS https://nodejs.org/dist/index.json \
+            | jq -r --arg m "v${pinned%%.*}." '[.[] | select((.version | startswith($m)) and .security)][0].version | ltrimstr("v")')"
+          echo "gepinnt: $pinned, neuestes Sicherheitsrelease: $sec"
+          if [ "$(printf '%s\n%s\n' "$sec" "$pinned" | sort -V | tail -1)" != "$pinned" ]; then
+            echo "::error::Node $sec ist ein Sicherheitsrelease nach $pinned – .nvmrc und Dockerfile aktualisieren"
+            exit 1
+          fi
+
+  containers:
+    name: Image, Secrets, Infrastruktur (Container)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Alle containerisierten Prüfungen
+        run: scripts/docker-checks.sh lint-infra helm gitleaks osv image trivy
