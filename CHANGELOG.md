@@ -18,6 +18,10 @@
 - Regressionstests gegen Auth-Bypass (`?admin=true`, `X-Role`), Mass Assignment, CORS-Missbrauch
 - ESLint verbietet zusätzliche XSS-/RCE-Senken (`srcdoc`, `parseFromString`, `javascript:`-URLs, `child_process`/`vm` im App-Code …)
 - Deployer-RBAC: Pods, Logs, Events, ReplicaSets nur noch lesend
+- `.claude/settings.json` auf Kubernetes/Helm/AWS umgestellt (Cloudflare-Regeln entfernt): Production-Eingriffe,
+  Secret-Zugriffe, Force-/Tag-Push und `--no-verify` verboten, Änderungen an Sicherheitsdateien nur mit Rückfrage
+- PreToolUse-Hooks `guard-bash.mjs` (erkennt verbotene Befehle auch hinter `sudo`, `bash -c`, `&&`, `$(…)`) und
+  `guard-commit.mjs` (Secret-Scan des Staging-Bereichs vor jedem Commit), beide mit Tests und „fail closed“
 - Neue Auditor-Agents (`vibe-flaw-auditor`, `dependency-cve-auditor`, `infra-hardening-auditor`, `ai-permissions-auditor`),
   Command `/security-audit`, wöchentlicher Workflow `security-scheduled.yml`
 - Node 24.22.3 (Sicherheitsrelease vom 2026-11-10)

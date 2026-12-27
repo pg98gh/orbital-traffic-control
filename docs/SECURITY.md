@@ -106,7 +106,7 @@ Regelmäßige Prüfung: `/security-audit` (Agents `vibe-flaw-auditor`, `dependen
 | Öffentliche Buckets | kein Objektspeicher; PVC im Namespace, keine Dotfiles/Maps ausgeliefert | Test „.env wird nicht ausgeliefert“ |
 | Eingabevalidierung | Hash-Regex, Längen-/Größen-/Typ-Limits, zod für Env und Quelldaten | Server-/Ingest-Tests |
 | Upload-Validierung | keine Uploads | jeder neue Body-Endpunkt ist „kritisch“ bis begrenzt + getestet |
-| Zu weite KI-Rechte | Agents nur lesend, Freigaben in `.claude/settings.json` (Mensch) | Agent `ai-permissions-auditor` |
+| Zu weite KI-Rechte | Agents nur lesend; `deny`/`ask`-Regeln in `.claude/settings.json`, zusätzlich Hooks `.claude/hooks/guard-bash.mjs` (Production, Secrets, Force-Push auch hinter Wrappern) und `guard-commit.mjs` (Secret-Scan vor Commit) | Agent `ai-permissions-auditor`, `.claude/hooks/test/` |
 | Privilege Escalation | UID 65532, keine Capabilities, PSA `restricted`; Deployer-RBAC ohne direktes Pod-Anlegen und ohne exec (Pods nur indirekt über die Chart-Workloads, Restrisiko siehe A-7) | Trivy-Misconfig-Scan, kubeconform |
 | Auth-Bypass (`?admin=true`) | Query-Strings/Header werden nie als Rechte ausgewertet | Test „Keine versteckten Rechte“ |
 

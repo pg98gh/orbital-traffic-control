@@ -96,7 +96,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['**/test/**', 'e2e/**', 'scripts/**'],
+    files: ['**/test/**', 'e2e/**', 'scripts/**', '.claude/hooks/**'],
     rules: {
       'no-restricted-properties': 'off',
       'no-restricted-imports': 'off',
