@@ -21,7 +21,10 @@
     "build": "pnpm -r --workspace-concurrency=1 build",
     "size": "node scripts/size-check.mjs",
     "fixtures:snapshot": "node scripts/make-fallback-snapshot.mjs",
-    "ops:rollback-data": "node apps/ingest/dist/rollback.js"
+    "ops:rollback-data": "node apps/ingest/dist/rollback.js",
+    "docker:up": "docker compose up --build",
+    "docker:check": "scripts/docker-checks.sh",
+    "docker:e2e": "docker compose --profile e2e run --rm e2e"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
@@ -29,22 +32,27 @@
     ],
     "patchedDependencies": {
       "@cesium/engine@26.5.0": "patches/@cesium__engine@26.5.0.patch"
+    },
+    "overrides": {
+      "cross-spawn@<7.1.2": "7.1.2",
+      "minimatch@>=11.0.6 <11.0.10": "11.0.28",
+      "dompurify@<3.5.2": "3.5.2"
     }
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.14.0",
+    "@axe-core/playwright": "4.14.1",
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.63.0",
     "@types/node": "24.19.2",
-    "@vitest/coverage-v8": "5.1.0",
+    "@vitest/coverage-v8": "5.1.2",
     "esbuild": "0.28.2",
-    "eslint": "10.15.0",
+    "eslint": "10.17.0",
     "eslint-config-prettier": "10.1.8",
     "eslint-plugin-security": "4.2.1",
     "globals": "17.14.0",
     "prettier": "3.9.10",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.73.0",
-    "vitest": "5.1.0"
+    "typescript-eslint": "8.77.0",
+    "vitest": "5.1.2"
   }
 }
