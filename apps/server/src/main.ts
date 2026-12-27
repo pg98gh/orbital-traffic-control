@@ -21,17 +21,39 @@ const metrics = new Metrics();
 const files = new StaticFiles(config.WEB_ROOT);
 const app = createApp({ config, data, files, metrics, log });
 
-const server = createServer((req, res) => void app(req, res));
+// Strenger HTTP-Parser (kein insecureHTTPParser), kleine Header, keine Header-Zusammenführung
+const HTTP_OPTIONS = {
+  maxHeaderSize: 8 * 1024,
+  requireHostHeader: true,
+  joinDuplicateHeaders: false,
+  insecureHTTPParser: false,
+} as const;
+
+const server = createServer(HTTP_OPTIONS, (req, res) => void app(req, res));
 server.requestTimeout = 30_000;
 server.headersTimeout = 10_000;
 server.keepAliveTimeout = 5_000;
 server.maxHeadersCount = 50;
+server.maxRequestsPerSocket = 1_000;
+server.on('clientError', (err: NodeJS.ErrnoException, socket) => {
+  // Ungültige Anfragen (z. B. Request-Smuggling-Versuche) knapp beantworten, ohne Details
+  if (err.code !== 'ECONNRESET' && socket.writable) {
+    socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+  } else {
+    socket.destroy();
+  }
+});
 
 let shuttingDown = false;
 
 /** Interner Port: Probes und Metriken, nicht über den Ingress erreichbar. */
-const internal = createServer((req, res) => {
-  void (async () => {
+const internal = createServer(HTTP_OPTIONS, (req, res) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.statusCode = 405;
+    res.end();
+    return;
+  }
+  (async () => {
     const path = (req.url ?? '/').split('?')[0];
     res.setHeader('Cache-Control', 'no-store');
     if (path === '/healthz') {
@@ -79,8 +101,14 @@ const internal = createServer((req, res) => {
       res.statusCode = 404;
       res.end();
     }
-  })();
+  })().catch((err: unknown) => {
+    log('error', 'internal.unhandled', { error: (err as Error).message });
+    if (!res.headersSent) res.statusCode = 500;
+    res.end();
+  });
 });
+internal.requestTimeout = 10_000;
+internal.headersTimeout = 5_000;
 
 server.listen(config.PORT, config.HOST, () =>
   log('info', 'server.started', { port: config.PORT, version: config.APP_VERSION }),
@@ -100,6 +128,13 @@ function shutdown(signal: string) {
     server.closeIdleConnections();
     setTimeout(() => process.exit(0), 10_000).unref();
   }, 3_000).unref();
+}
+// Unerwartete Fehler nie verschlucken: loggen und Prozess beenden (Kubernetes startet neu)
+for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
+  process.on(event, (err: unknown) => {
+    log('error', `process.${event}`, { error: err instanceof Error ? err.message : String(err) });
+    process.exit(1);
+  });
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));

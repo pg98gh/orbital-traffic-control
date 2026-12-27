@@ -139,6 +139,8 @@ ingest:
   sourceName: CelesTrak
   # Vor Go-Live gegen die aktuelle CelesTrak-Dokumentation („GP Data Formats“) prüfen
   sourceUrlTemplate: 'https://celestrak.org/NORAD/elements/gp.php?GROUP={group}&FORMAT=json'
+  # SSRF-Schutz: der Host von sourceUrlTemplate muss in dieser Liste stehen (inkl. Subdomains)
+  sourceAllowedHosts: [celestrak.org]
   # Gruppe:Kategorie, spezifischste zuerst
   groups: 'stations:station,starlink:starlink,gnss:gnss,weather:weather,active:other,cosmos-1408-debris:debris,fengyun-1c-debris:debris,iridium-33-debris:debris,cosmos-2251-debris:debris'
   # Eindeutiger User-Agent mit Projektname und Kontakt-URL (keine private E-Mail)
@@ -152,6 +154,8 @@ ingest:
   snapshotRetentionDays: 7
   logRetentionDays: 30
   # Alarm-Webhook (https). Bevorzugt existingSecret verwenden; der Wert wird nie geloggt.
+  # Optional: erlaubte Hosts des Alarm-Webhooks, z. B. [hooks.slack.com] (leer = jeder öffentliche Host)
+  alertWebhookAllowedHosts: []
   alertWebhook:
     existingSecret: ''
     existingSecretKey: ALERT_WEBHOOK_URL

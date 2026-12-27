@@ -1,5 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import {
+  UnsafeUrlError,
+  assertPublicResolution,
+  assertSafeOutboundUrl,
+  createGuardedFetch,
+  dnsResolver,
+  type HostResolver,
+} from './urlguard.js';
 
 /** Nicht-200-Antwort der Quelle. Laut Usage-Policy: kein automatischer Retry. */
 export class SourceHttpError extends Error {
@@ -41,6 +49,11 @@ export interface FetchOptions {
   /** Lokale Fixtures statt HTTP (Entwicklung, E2E). */
   fixtureDir?: string | undefined;
   fetchImpl?: typeof fetch;
+  /**
+   * DNS-Auflösung für die SSRF-Prüfung. Standard: echte Auflösung. Achtung: mit eigenem `fetchImpl`
+   * (nur Tests) entfällt die Prüfung je Verbindung; dann wird nur vorab geprüft, wenn `resolveHost` gesetzt ist.
+   */
+  resolveHost?: HostResolver;
   sleep?: (ms: number) => Promise<void>;
   /** Maximal 2 Wiederholungen, nur bei Netzwerkfehler/Timeout (DATA_SOURCES.md). */
   maxRetries?: number;
@@ -81,11 +94,22 @@ export async function fetchGroup(group: string, opts: FetchOptions): Promise<str
     if (Buffer.byteLength(text) > opts.maxBytes) throw new SourceSizeError(group, opts.maxBytes);
     return text;
   }
-  const doFetch = opts.fetchImpl ?? fetch;
+  // Standard: guardedFetch prüft bei jeder Verbindung die tatsächlich verwendeten Adressen (SSRF/Rebinding)
+  const doFetch = opts.fetchImpl ?? createGuardedFetch(opts.resolveHost ?? dnsResolver);
   const sleep = opts.sleep ?? defaultSleep;
   const maxRetries = opts.maxRetries ?? 2;
   const backoff = opts.backoffMs ?? 5000;
   const url = opts.urlTemplate.replace('{group}', encodeURIComponent(group));
+  const target = assertSafeOutboundUrl(url);
+  const resolver = opts.resolveHost ?? (opts.fetchImpl ? null : dnsResolver);
+  if (resolver) {
+    try {
+      await assertPublicResolution(target.hostname, resolver);
+    } catch (err) {
+      if (err instanceof UnsafeUrlError) throw err;
+      throw new SourceNetworkError(group, 1, err); // DNS-Fehler
+    }
+  }
   let lastErr: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (attempt > 0) await sleep(backoff * 2 ** (attempt - 1));
@@ -97,6 +121,7 @@ export async function fetchGroup(group: string, opts: FetchOptions): Promise<str
         signal: AbortSignal.timeout(opts.timeoutMs),
       });
     } catch (err) {
+      if (err instanceof UnsafeUrlError) throw err;
       lastErr = err;
       if (isTimeout(err)) continue; // nur Timeout → Retry (DATA_SOURCES.md)
       throw new SourceNetworkError(group, attempt + 1, err);

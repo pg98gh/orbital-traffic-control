@@ -20,11 +20,19 @@ function isHttpsOrigin(o: string): boolean {
 const EnvSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   METRICS_PORT: z.coerce.number().int().min(1).max(65535).default(9090),
-  HOST: z.string().default('0.0.0.0'),
+  HOST: z.union([z.ipv4(), z.ipv6(), z.literal('localhost')]).default('0.0.0.0'),
   DATA_DIR: z.string().min(1).default('/data'),
   WEB_ROOT: z.string().min(1).default('/app/web'),
-  APP_VERSION: z.string().max(64).default('dev'),
-  ENVIRONMENT: z.string().max(32).default('production'),
+  APP_VERSION: z
+    .string()
+    .max(64)
+    .regex(/^[\w.+-]+$/, 'APP_VERSION: nur Buchstaben, Ziffern, . + - _')
+    .default('dev'),
+  ENVIRONMENT: z
+    .string()
+    .max(32)
+    .regex(/^[a-z0-9-]+$/)
+    .default('production'),
   /** Fremde Origins, die /api/* lesen dürfen (keine Wildcard). Standard: nur eigene Origin. */
   ALLOWED_ORIGINS: csv
     .refine((l) => l.every(isHttpsOrigin), {
@@ -47,6 +55,10 @@ const EnvSchema = z.object({
   SECURITY_CONTACT: z
     .string()
     .max(300)
+    .refine(
+      (v) => /^(https:\/\/|mailto:)[^\s<>"]+$/.test(v),
+      'SECURITY_CONTACT: nur https:// oder mailto:, ohne Leer-/Steuerzeichen',
+    )
     .default('https://github.com/pg98gh/orbital-traffic-control/security/advisories/new'),
 });
 

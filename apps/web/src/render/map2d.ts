@@ -72,6 +72,7 @@ export class Map2D implements Renderer {
           bg.drawImage(img, x * 256, (1 - y) * 256, 256, 256);
           this.requestRender();
         };
+        // eslint-disable-next-line no-restricted-syntax -- eigene, gebündelte Kachel-URL (keine Quelldaten)
         img.src = `${base}/${x}/${y}.jpg`;
       }
     }

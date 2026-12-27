@@ -12,22 +12,21 @@ metadata:
   name: otc-deployer
   namespace: otc
 rules:
+  # Von Helm verwaltete Objekte (schreibend)
   - apiGroups: ['']
-    resources:
-      [
-        configmaps,
-        secrets,
-        services,
-        serviceaccounts,
-        persistentvolumeclaims,
-        pods,
-        pods/log,
-        events,
-      ]
+    resources: [configmaps, secrets, services, serviceaccounts, persistentvolumeclaims]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # Nur lesend: für `helm --wait` und Fehlersuche. Kein pods/exec, pods/attach, pods/portforward und
+  # kein direktes Anlegen von Pods. Pod-Specs aus Deployments/Jobs begrenzt Pod-Security „restricted“.
+  - apiGroups: ['']
+    resources: [pods, pods/log, events]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments]
     verbs: [get, list, watch, create, update, patch, delete]
   - apiGroups: [apps]
-    resources: [deployments, replicasets]
-    verbs: [get, list, watch, create, update, patch, delete]
+    resources: [replicasets]
+    verbs: [get, list, watch]
   - apiGroups: [batch]
     resources: [cronjobs, jobs]
     verbs: [get, list, watch, create, update, patch, delete]

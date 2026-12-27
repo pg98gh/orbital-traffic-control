@@ -32,6 +32,8 @@ Aus dem Repository: `helm upgrade --install otc deploy/helm/otc -f deploy/helm/v
 | `ingest.appEnabled` | `true` | Kill-Switch auf App-Ebene (auch für manuelle Jobs) |
 | `ingest.runOnInstall` | `true` | erster Ingest direkt nach `helm install` |
 | `ingest.sourceUrlTemplate` / `ingest.groups` | CelesTrak GP JSON | **vor Go-Live gegen die aktuelle CelesTrak-Doku prüfen** |
+| `ingest.sourceAllowedHosts` | `[celestrak.org]` | SSRF-Schutz: Host der Quell-URL muss enthalten sein (inkl. Subdomains) |
+| `ingest.alertWebhookAllowedHosts` | `[]` | optional, z. B. `[hooks.slack.com]`; leer = jeder öffentliche Host |
 | `ingest.alertWebhook.existingSecret` | – | Secret mit `ALERT_WEBHOOK_URL` (vom Menschen angelegt) |
 | `persistence.storageClass` / `size` / `accessModes` | – / `2Gi` / `RWO` | mehrere Nodes → `ReadWriteMany` (z. B. EFS) |
 | `persistence.keep` | `true` | PVC bleibt bei `helm uninstall` erhalten |

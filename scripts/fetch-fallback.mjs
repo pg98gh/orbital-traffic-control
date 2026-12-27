@@ -4,7 +4,7 @@
  * Prüft Hash und Schema-Version. Nur echte Daten – niemals Fixtures als Fallback ausliefern.
  *   node scripts/fetch-fallback.mjs https://otc.example.org fallback/snapshot.json.gz
  */
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { get } from 'node:https';
@@ -31,7 +31,8 @@ const manifest = JSON.parse((await raw(`${base}/api/manifest`)).toString('utf8')
 const hash = manifest?.current?.hash;
 if (!/^[a-f0-9]{64}$/.test(hash ?? '')) throw new Error('Ungültiges Manifest');
 const body = await raw(`${base}/api/snapshot/${hash}`);
-if (createHash('sha256').update(body).digest('hex') !== hash) throw new Error('Hash stimmt nicht');
+const digest = createHash('sha256').update(body).digest();
+if (!timingSafeEqual(digest, Buffer.from(hash, 'hex'))) throw new Error('Hash stimmt nicht');
 const snap = JSON.parse(gunzipSync(body).toString('utf8'));
 if (snap.schemaVersion !== 1 || !Array.isArray(snap.objects))
   throw new Error('Unerwartetes Snapshot-Format');

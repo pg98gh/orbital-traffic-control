@@ -17,6 +17,7 @@ import { MANIFEST_KEY, STATE_KEY, groupCacheKey, ingestLogKey, snapshotKey } fro
 import type { Logger } from './log.js';
 import { buildSnapshot, sha256Hex } from './snapshot.js';
 import { SourceHttpError, SourceNetworkError, SourceSizeError, fetchGroup } from './source.js';
+import { UnsafeUrlError } from './urlguard.js';
 import type { Storage } from './storage.js';
 import { validateGroupPayload } from './validate.js';
 
@@ -239,6 +240,10 @@ export async function runIngest(deps: IngestDeps): Promise<IngestResult> {
         halt = true; // Kein Retry, Mensch muss prüfen (Sperre oder URL-Änderung)
         severity = 'high';
       }
+    } else if (err instanceof UnsafeUrlError) {
+      reason = `Unsicheres Ziel: ${err.message}`;
+      halt = true; // möglicher SSRF-/DNS-Rebinding-Versuch → Mensch prüft
+      severity = 'high';
     } else if (err instanceof SourceSizeError || err instanceof SourceNetworkError) {
       reason = err.message;
     } else if (err instanceof AbortIngest) {

@@ -44,7 +44,19 @@
         "suspend": { "type": "boolean" },
         "appEnabled": { "type": "boolean" },
         "runOnInstall": { "type": "boolean" },
-        "sourceUrlTemplate": { "type": "string", "pattern": "^https://.*\\{group\\}" },
+        "sourceUrlTemplate": {
+          "type": "string",
+          "pattern": "^https://[^/@:]+(:443)?/.*\\{group\\}"
+        },
+        "sourceAllowedHosts": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^[a-z0-9.-]+\\.[a-z]{2,63}$" }
+        },
+        "alertWebhookAllowedHosts": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z0-9.-]+\\.[a-z]{2,63}$" }
+        },
         "groups": { "type": "string", "pattern": "^[a-z0-9-]+:[a-z-]+(,[a-z0-9-]+:[a-z-]+)*$" },
         "userAgent": { "type": "string", "minLength": 5, "maxLength": 200 },
         "minIntervalMinutes": { "type": "integer", "minimum": 0 },

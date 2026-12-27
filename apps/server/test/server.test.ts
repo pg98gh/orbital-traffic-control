@@ -24,6 +24,7 @@ writeFileSync(join(webRoot, 'assets', 'app-abc123.js.gz'), gzipSync('console.inf
 writeFileSync(join(webRoot, 'fallback', 'snapshot.json.gz'), gzipSync('{}'));
 writeFileSync(join(webRoot, '.env'), 'GEHEIM=1');
 
+const JSON_CT = { 'content-type': 'application/csp-report' };
 const logs: { level: string; event: string; fields?: Record<string, unknown> }[] = [];
 
 async function start(env: Record<string, string> = {}, storage?: MemoryStorage) {
@@ -236,16 +237,37 @@ describe('Daten-API', () => {
     expect(res.status).toBe(204);
     const modern = await fetch(ctx.base + '/api/csp-report', {
       method: 'POST',
+      headers: { 'content-type': 'application/reports+json' },
       body: JSON.stringify([{ type: 'csp-violation', body: { effectiveDirective: 'img-src' } }]),
     });
     expect(modern.status).toBe(204);
     expect(
-      (await fetch(ctx.base + '/api/csp-report', { method: 'POST', body: 'kein json' })).status,
+      (
+        await fetch(ctx.base + '/api/csp-report', {
+          method: 'POST',
+          headers: JSON_CT,
+          body: 'kein json',
+        })
+      ).status,
     ).toBe(204);
     expect(
-      (await fetch(ctx.base + '/api/csp-report', { method: 'POST', body: 'x'.repeat(20_000) }))
-        .status,
+      (
+        await fetch(ctx.base + '/api/csp-report', {
+          method: 'POST',
+          headers: JSON_CT,
+          body: 'x'.repeat(20_000),
+        })
+      ).status,
     ).toBe(413);
+    // CSRF: „einfache“ Content-Types (Formular, text/plain) werden abgelehnt
+    for (const ct of ['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data']) {
+      const r = await fetch(ctx.base + '/api/csp-report', {
+        method: 'POST',
+        headers: { 'content-type': ct },
+        body: '{}',
+      });
+      expect(r.status).toBe(415);
+    }
     expect((await fetch(ctx.base + '/api/csp-report')).status).toBe(405);
     const logged = logs.filter((l) => l.event === 'csp.violation');
     expect(logged.length).toBeGreaterThan(0);
@@ -255,6 +277,7 @@ describe('Daten-API', () => {
     );
     await fetch(ctx.base + '/api/csp-report', {
       method: 'POST',
+      headers: JSON_CT,
       body: JSON.stringify({ 'csp-report': { 'violated-directive': 'zufall-abc' } }),
     });
     expect(ctx.metrics.render({})).not.toContain('zufall-abc');
@@ -314,6 +337,120 @@ describe('Statische Dateien', () => {
     expect(cacheControlFor('/sw.js')).toBe('no-cache');
     expect(cacheControlFor('/fallback/snapshot.json.gz')).toBe('public, max-age=3600');
     expect(cacheControlFor('/icons/icon-192.png')).toBe('public, max-age=86400');
+  });
+});
+
+describe('Keine versteckten Rechte (Auth-Bypass, Mass Assignment)', () => {
+  it('Query-Parameter und Header ändern weder Antwort noch Methode', async () => {
+    const plain = await (await fetch(ctx.base + '/api/health')).json();
+    for (const q of ['?admin=true', '?role=admin', '?debug=1', '?__proto__[admin]=1']) {
+      const res = await fetch(ctx.base + '/api/health' + q, {
+        headers: {
+          'x-role': 'admin',
+          'x-admin': 'true',
+          'x-http-method-override': 'DELETE',
+          authorization: 'Bearer x',
+          cookie: 'session=admin',
+        },
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual(plain);
+      expect(res.headers.get('set-cookie')).toBeNull();
+    }
+  });
+
+  it('schreibende Methoden sind überall verboten (außer CSP-Report)', async () => {
+    for (const path of ['/api/manifest', '/api/health', '/api/snapshot/' + 'a'.repeat(64), '/']) {
+      for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+        const res = await fetch(ctx.base + path, {
+          method,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ role: 'admin', isAdmin: true }),
+        });
+        expect(res.status, `${method} ${path}`).toBe(405);
+      }
+    }
+  });
+
+  it('CSP-Report ohne Content-Type → 415, zu großes Content-Length → 413 vorab', async () => {
+    const { request } = await import('node:http');
+    const send = (headers: Record<string, string>, body: string) =>
+      new Promise<number>((resolve, reject) => {
+        const req = request(ctx.base + '/api/csp-report', { method: 'POST', headers }, (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        });
+        req.on('error', reject);
+        req.end(body);
+      });
+    expect(await send({ 'content-length': '2' }, '{}')).toBe(415);
+    // Header kündigt 1 MB an, gesendet werden nur wenige Bytes: Ablehnung, bevor gelesen wird
+    const big = await new Promise<number>((resolve, reject) => {
+      const req = request(
+        ctx.base + '/api/csp-report',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/csp-report', 'content-length': '1048576' },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on('error', reject);
+      req.write('{}');
+    });
+    expect(big).toBe(413);
+  });
+
+  it('überlange URLs → 414', async () => {
+    expect((await fetch(ctx.base + '/api/health?' + 'a'.repeat(3000))).status).toBe(414);
+  });
+
+  it('CORS nur für explizit erlaubte Origins, nie mit Credentials', async () => {
+    const s = await start({ ALLOWED_ORIGINS: 'https://partner.example' }, ctx.store);
+    const ok = await fetch(s.base + '/api/health', {
+      headers: { origin: 'https://partner.example' },
+    });
+    expect(ok.headers.get('access-control-allow-origin')).toBe('https://partner.example');
+    expect(ok.headers.get('access-control-allow-credentials')).toBeNull();
+    const evil = await fetch(s.base + '/api/health', {
+      headers: { origin: 'https://evil.example' },
+    });
+    expect(evil.headers.get('access-control-allow-origin')).toBeNull();
+    const nul = await fetch(s.base + '/api/health', { headers: { origin: 'null' } });
+    expect(nul.headers.get('access-control-allow-origin')).toBeNull();
+    s.server.close();
+  });
+
+  it('Konfiguration lehnt gefährliche Werte ab', () => {
+    expect(() => loadServerConfig({ ALLOWED_ORIGINS: '*' })).toThrow();
+    expect(() => loadServerConfig({ ALLOWED_ORIGINS: 'http://x.example' })).toThrow();
+    expect(() => loadServerConfig({ SECURITY_CONTACT: 'https://x\nInjected: 1' })).toThrow();
+    expect(() => loadServerConfig({ SECURITY_CONTACT: 'javascript:alert(1)' })).toThrow();
+    expect(() => loadServerConfig({ APP_VERSION: '1.0\r\nX: y' })).toThrow();
+    expect(() => loadServerConfig({ HOST: 'evil host' })).toThrow();
+    expect(
+      loadServerConfig({ SECURITY_CONTACT: 'mailto:security@example.org' }).SECURITY_CONTACT,
+    ).toBe('mailto:security@example.org');
+  });
+});
+
+describe('DataStore', () => {
+  it('parallele Cache-Misses lesen den Snapshot nur einmal', async () => {
+    const m = await new DataStore(ctx.store, () => NOW + 3_600_000).manifest();
+    const hash = m?.current.hash ?? '';
+    let reads = 0;
+    const counting = {
+      get: async (k: string) => {
+        if (k.startsWith('snapshots/')) reads++;
+        return ctx.store.get(k);
+      },
+    } as unknown as MemoryStorage;
+    const ds = new DataStore(counting, () => NOW + 3_600_000);
+    const results = await Promise.all(Array.from({ length: 20 }, () => ds.snapshot(hash)));
+    expect(results.every((r) => r && r.length > 0)).toBe(true);
+    expect(reads).toBe(1);
   });
 });
 

@@ -34,6 +34,8 @@ data:
   INGEST_ENABLED: {{ .Values.ingest.appEnabled | quote }}
   SOURCE_NAME: {{ .Values.ingest.sourceName | quote }}
   SOURCE_URL_TEMPLATE: {{ .Values.ingest.sourceUrlTemplate | quote }}
+  SOURCE_ALLOWED_HOSTS: {{ join "," .Values.ingest.sourceAllowedHosts | quote }}
+  ALERT_WEBHOOK_ALLOWED_HOSTS: {{ join "," (.Values.ingest.alertWebhookAllowedHosts | default list) | quote }}
   GROUPS: {{ .Values.ingest.groups | quote }}
   USER_AGENT: {{ .Values.ingest.userAgent | quote }}
   MIN_INTERVAL_MINUTES: {{ .Values.ingest.minIntervalMinutes | quote }}

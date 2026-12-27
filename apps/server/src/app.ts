@@ -19,6 +19,17 @@ export interface AppDeps {
 }
 
 const MAX_CSP_REPORT_BYTES = 16 * 1024;
+/** Längere URLs gibt es in der App nicht; schützt Router, Logs und Metriken. */
+export const MAX_URL_LENGTH = 2048;
+/**
+ * Content-Types, die Browser für CSP-Reports verwenden. „Einfache“ Typen (text/plain, Formulare)
+ * werden abgelehnt, damit fremde Seiten den Endpunkt nicht per CSRF-Formular befüllen können.
+ */
+const CSP_REPORT_TYPES = new Set([
+  'application/csp-report',
+  'application/reports+json',
+  'application/json',
+]);
 const SNAPSHOT_ROUTE = /^\/api\/snapshot\/([^/]+)$/;
 const gunzipAsync = promisify(gunzip);
 /** Feste Liste, damit Angreifer keine beliebigen Metrik-Labels erzeugen können */
@@ -111,6 +122,22 @@ export function createApp(deps: AppDeps) {
         res.setHeader('Allow', 'POST');
         sendError(res, 405, 'Methode nicht erlaubt');
         return { status: 405, route: path };
+      }
+      const type = String(req.headers['content-type'] ?? '')
+        .split(';')[0]
+        ?.trim()
+        .toLowerCase();
+      if (!type || !CSP_REPORT_TYPES.has(type)) {
+        req.resume();
+        sendError(res, 415, 'Nicht unterstützter Content-Type');
+        return { status: 415, route: path };
+      }
+      const declared = Number(req.headers['content-length'] ?? 0);
+      if (declared > MAX_CSP_REPORT_BYTES) {
+        req.resume();
+        res.setHeader('Connection', 'close');
+        sendError(res, 413, 'Zu groß');
+        return { status: 413, route: path };
       }
       const body = await readBody(req, MAX_CSP_REPORT_BYTES);
       if (!body) {
@@ -257,7 +284,13 @@ export function createApp(deps: AppDeps) {
     const start = process.hrtime.bigint();
     applyHeaders(res, baseHeaders);
     let path: string;
+    if ((req.url ?? '').length > MAX_URL_LENGTH) {
+      sendError(res, 414, 'URL zu lang');
+      metrics.observeRequest('invalid', req.method ?? 'GET', 414, 0);
+      return;
+    }
     try {
+      // Query-Strings werden nirgends ausgewertet: kein ?admin=true, ?debug=1 o. Ä. (SECURITY.md)
       path = new URL(req.url ?? '/', 'http://localhost').pathname;
     } catch {
       sendError(res, 400, 'Ungültige Anfrage');
