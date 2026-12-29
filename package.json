@@ -24,6 +24,7 @@
     "ops:rollback-data": "node apps/ingest/dist/rollback.js",
     "docker:up": "docker compose up --build",
     "docker:check": "scripts/docker-checks.sh",
+    "skills:upstream": "node scripts/check-skill-upstream.mjs",
     "docker:e2e": "docker compose --profile e2e run --rm e2e"
   },
   "pnpm": {

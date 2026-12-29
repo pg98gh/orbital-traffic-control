@@ -31,6 +31,11 @@
 - CI blockiert Image-Lücken ab MEDIUM (mit Fix) und npm-Lücken ab „moderate“, auch in Dev-Abhängigkeiten
 
 ### Neu
+- Projekt-Skills in `.claude/skills/` (ADR-013): `karpathy-guidelines`, `test-driven-development`, `systematic-debugging`,
+  `verification-before-completion`, `writing-plans`, `receiving-code-review`, `untrusted-content`, `/review-council`
+  (Review durch die eigenen Agents, ohne externe Modelle), `/i-have-adhd`; angepasst aus andrej-karpathy-skills,
+  superpowers, claude-octopus und i-have-adhd (MIT, `THIRD_PARTY_NOTICES.md`), mit Integritätstest und
+  `pnpm skills:upstream`
 - `compose.yaml`: gehärteter lokaler Stack (Fixtures → Ingest → Server) und containerisierte E2E-Tests
 - `scripts/docker-checks.sh`: alle Prüfungen (App, Image, Trivy, OSV-Scanner, gitleaks, Helm/kubeconform, hadolint, shellcheck, actionlint, zizmor) in gepinnten Containern; Versionen in `scripts/tools/Dockerfile`, von Dependabot gepflegt
 - CI: zizmor und OSV-Scanner; alle Checkouts mit `persist-credentials: false`; `code-scanning.yml` (CodeQL, Dependency Review, Scorecard – bei öffentlichem Repo)

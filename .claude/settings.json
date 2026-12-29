@@ -137,6 +137,8 @@
       "Edit(.claude/hooks/**)",
       "Edit(.claude/agents/**)",
       "Edit(.claude/commands/**)",
+      "Edit(.claude/skills/**)",
+      "Write(.claude/**)",
       "Edit(CLAUDE.md)",
       "Edit(docs/SECURITY.md)",
       "Edit(.gitleaks.toml)",

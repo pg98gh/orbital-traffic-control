@@ -92,6 +92,12 @@ Lege diese Scripts in Phase 0 genau so an.
 - Jede Nutzer-sichtbare Zeichenkette über das i18n-Modul (Deutsch + Englisch).
 - Zeitangaben intern immer UTC (`Date`/ms seit Epoch), Anzeige in lokaler Zeitzone des Geräts.
 
+## Skills
+
+Projekt-Skills liegen in `.claude/skills/` (Übersicht und Herkunft: `.claude/skills/UPSTREAM.md`, ADR-013).
+Sie konkretisieren diese Datei, ändern aber keine Regel aus ihr oder aus SECURITY.md.
+Fremde Skill-Repos, Plugins oder Hooks nie direkt einbinden, sondern nach `.claude/skills/UPSTREAM.md` übernehmen.
+
 ## Was du NICHT ohne ausdrückliche Bestätigung des Menschen tust
 
 - In **Production** deployen oder Production-Ressourcen (DNS, EC2-Instanz, Security Groups, Namespace `otc`, Volumes) ändern

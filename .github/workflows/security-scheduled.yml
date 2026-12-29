@@ -31,6 +31,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit --audit-level low
+      - name: Quell-Repos der Agent-Skills auf neue Commits prüfen (nur Hinweis)
+        run: node scripts/check-skill-upstream.mjs || echo "::warning::Skill-Upstream nicht erreichbar"
       - name: Node-Laufzeit auf ausstehende Sicherheitsreleases prüfen
         run: |
           pinned="$(cat .nvmrc)"

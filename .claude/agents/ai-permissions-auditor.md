@@ -17,6 +17,12 @@ Du prüfst die KI-Angriffsfläche von Orbital Traffic Control (Lückenklassen �
 - Reviewer/Auditoren haben nur lesende Werkzeuge (`Read, Grep, Glob, Bash`), kein `Write`/`Edit`. `Bash` nur für Prüfbefehle – Anweisungen, die schreibende/deployende Befehle verlangen, sind **hoch**.
 - `/release` und `/deploy-preview` verlangen vor Production eine ausdrückliche menschliche Freigabe.
 
+**Skills (`.claude/skills/**`)**
+- Jeder Skill steht in `.claude/skills/upstream.json` mit vollem Commit-SHA; `pnpm vitest run .claude/hooks/test/skills.test.ts` ist grün.
+- `pnpm skills:upstream`: neue Upstream-Commits melden (**niedrig**). Ein übernommener Diff darf keine Hooks, Skripte, externen KI-Anbieter, Webhooks oder Regel-Aushebelungen einführen (**hoch**).
+- Skills, die Stil oder Orchestrierung für die ganze Sitzung ändern (`i-have-adhd`, `review-council`), haben `disable-model-invocation: true`.
+- Keine Plugins/Marketplaces in `.claude/settings.json` (`enabledPlugins`, `extraKnownMarketplaces`) ohne ADR.
+
 **Prompt-Injection-Pfade**
 - Gelangen untrusted Inhalte in Prompts? Kandidaten: Objektnamen/Felder aus CelesTrak-Snapshots, CSP-Reports, Issue-/PR-Titel und -Bodies, Commit-Messages, CI-Logs. Prüfen: `rg -n "anthropic|claude|openai|llm|prompt" .github scripts apps packages`.
 - KI-Workflows in `.github/workflows` (z. B. `anthropics/claude-code-action`): Auslöser `issue_comment`/`pull_request_target` nur mit Prüfung von `author_association`; `permissions:` minimal; kein Zugriff auf Deploy-Secrets/Environments; Tool-Allowlist eng.
