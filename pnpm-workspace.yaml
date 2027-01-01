@@ -1,3 +1,16 @@
 packages:
   - apps/*
   - packages/*
+
+# Lieferketten-Schutz (ADR-015, SECURITY.md „Abhängigkeiten“)
+# Neu veröffentlichte Versionen erst nach 3 Tagen (wie Dependabot-Cooldown): übernommene/kompromittierte
+# Pakete werden meist innerhalb von Stunden entdeckt und zurückgezogen.
+minimumReleaseAge: 4320
+# Abbruch, wenn eine Version schwächer abgesichert veröffentlicht wurde als frühere (z. B. ohne
+# Provenance/Trusted Publishing) – typisches Zeichen eines gekaperten Maintainer-Kontos.
+trustPolicy: no-downgrade
+# Transitive Abhängigkeiten nur aus der Registry, nie aus Git-Repos oder Tarball-URLs.
+blockExoticSubdeps: true
+# Neue Pakete mit Install-Skripten brechen die Installation ab, statt still ignoriert zu werden
+# (Freigabe nur über onlyBuiltDependencies in package.json).
+strictDepBuilds: true

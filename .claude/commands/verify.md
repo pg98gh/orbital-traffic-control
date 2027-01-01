@@ -15,7 +15,8 @@ Führe die Prüfungen in genau dieser Reihenfolge aus und brich beim ersten Fehl
 Danach:
 
 - Prüfe mit `git diff --cached` und `git diff`, dass keine Secrets, `.env`-Dateien, Fixtures mit echten Nutzerdaten oder Debug-Ausgaben (`console.log`) enthalten sind.
-- Wenn sicherheitsrelevante Dateien geändert wurden (`_headers`, `apps/ingest/**`, Workflows, Abhängigkeiten, alles mit `fetch`, `innerHTML`, Geolocation), starte den Agenten `security-reviewer`.
+- Unmittelbar vor dem Commit, **nach** `git add`: `scripts/docker-checks.sh gitleaks` (prüft den Staging-Bereich; was einmal committet ist, bleibt in der History, die nie umgeschrieben wird). Ohne Docker: als „nicht ausgeführt“ melden. Auch erfundene Testwerte nie als schlüsselähnliches Literal schreiben, sondern ohne Entropie erzeugen (z. B. `'test-token-'.padEnd(40, 'x')`).
+- Wenn sicherheitsrelevante Dateien geändert wurden (`apps/server/src/headers.ts`, `apps/web/src/trusted-types.ts`, `apps/ingest/**`, Workflows, Abhängigkeiten, alles mit `fetch`, `innerHTML`, Geolocation), starte den Agenten `security-reviewer`.
 - Wenn `packages/orbit-core/**` geändert wurde, starte den Agenten `orbit-math-reviewer`.
 - Wenn `Dockerfile`, `compose.yaml`, `deploy/**` oder `.github/workflows/**` geändert wurden: `scripts/docker-checks.sh lint-infra helm` (falls Docker verfügbar) und Agent `infra-hardening-auditor`.
 - Wenn `package.json`/`pnpm-lock.yaml` geändert wurden: Agent `dependency-cve-auditor`.

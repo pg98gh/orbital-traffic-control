@@ -101,6 +101,54 @@ describe('Security-Header', () => {
     expect(csp).not.toContain("'unsafe-inline'");
   });
 
+  it('Trusted Types erzwungen, nur die Policies default (Web-App) und dompurify', () => {
+    const csp = contentSecurityPolicy();
+    expect(csp).toContain("require-trusted-types-for 'script'");
+    expect(csp).toContain('trusted-types default dompurify');
+    expect(csp).not.toContain("'allow-duplicates'");
+  });
+
+  it('Permissions-Policy sperrt ungenutzte Gerätefunktionen, Standort nur für die eigene Origin', async () => {
+    const res = await fetch(ctx.base + '/');
+    const pp = res.headers.get('permissions-policy') ?? '';
+    expect(pp).toContain('geolocation=(self)');
+    for (const f of [
+      'camera',
+      'microphone',
+      'payment',
+      'usb',
+      'accelerometer',
+      'gyroscope',
+      'magnetometer',
+      'bluetooth',
+      'serial',
+      'hid',
+      'midi',
+      'display-capture',
+      'xr-spatial-tracking',
+      'publickey-credentials-get',
+      'browsing-topics',
+      'fullscreen',
+      'screen-wake-lock',
+      'idle-detection',
+      'local-fonts',
+      'window-management',
+      'otp-credentials',
+      'publickey-credentials-create',
+      'identity-credentials-get',
+      'storage-access',
+      'compute-pressure',
+      'encrypted-media',
+      'autoplay',
+      'picture-in-picture',
+      'attribution-reporting',
+    ])
+      expect(pp, f).toContain(`${f}=()`);
+    // Von der App genutzt (Link kopieren), darf nicht gesperrt sein
+    expect(pp).not.toContain('clipboard-write');
+    expect(res.headers.get('origin-agent-cluster')).toBe('?1');
+  });
+
   it('Report-Only, noindex und preload per Konfiguration', async () => {
     const s = await start(
       { CSP_REPORT_ONLY: 'true', NOINDEX: 'true', HSTS_PRELOAD: 'true' },
@@ -321,6 +369,17 @@ describe('Daten-API', () => {
     });
     expect(ctx.metrics.render({})).not.toContain('zufall-abc');
     expect(ctx.metrics.render({})).toContain('directive="other"');
+    // Trusted-Types-Verstöße bekommen ein eigenes Label (Monitoring, ADR-015)
+    for (const d of ['require-trusted-types-for', 'trusted-types'])
+      await fetch(ctx.base + '/api/csp-report', {
+        method: 'POST',
+        headers: JSON_CT,
+        body: JSON.stringify({ 'csp-report': { 'effective-directive': d } }),
+      });
+    expect(ctx.metrics.render({})).toContain(
+      'otc_csp_reports_total{directive="require-trusted-types-for"} 1',
+    );
+    expect(ctx.metrics.render({})).toContain('otc_csp_reports_total{directive="trusted-types"} 1');
   });
 });
 

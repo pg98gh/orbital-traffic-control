@@ -30,6 +30,8 @@ object-src 'none';
 base-uri 'none';
 frame-ancestors 'none';
 form-action 'none';
+require-trusted-types-for 'script';
+trusted-types default dompurify;
 upgrade-insecure-requests;
 report-uri /api/csp-report;
 report-to csp-endpoint
@@ -38,6 +40,17 @@ report-to csp-endpoint
 - Starte mit genau dieser Policy. Nur wenn Cesium nachweislich etwas anderes braucht (z. B. `blob:` für Worker, `'unsafe-inline'` für Styles), ergänze das **Minimum** und begründe es unten.
 - Zuerst als `Content-Security-Policy-Report-Only` auf Staging, Reports auswerten, dann scharf schalten.
 - Kein `'unsafe-eval'`, kein `'unsafe-inline'` für Scripts, niemals.
+- **Trusted Types** (ADR-015): In Browsern mit Trusted Types nehmen DOM-XSS-Sinks (`innerHTML`, `script.src`,
+  `new Worker`, `importScripts` …) keine Strings an. Die Default-Policy (`apps/web/src/trusted-types.ts`, erstes Modul in
+  `main.ts`) bereinigt dort HTML mit DOMPurify, erlaubt Skript-URLs nur von der eigenen Origin (auch `blob:` der eigenen
+  Origin), erzeugt nie Skript-Quelltext und lehnt Wiedereintritt ab. Ablehnungen gibt sie als `null` zurück, damit der
+  Browser den Verstoß meldet (`/api/csp-report`, Label `require-trusted-types-for`/`trusted-types`) und auch
+  Report-Only funktioniert. Erlaubte Policy-Namen: nur `default` und `dompurify` (kein `'allow-duplicates'`), damit
+  eingeschleuster Code keine eigene, freizügige Policy anlegen kann. Ohne Trusted-Types-Unterstützung wird die Policy nie
+  aufgerufen, dort gilt nur die übrige CSP. In Worker-Realms gibt es keine Default-Policy: String-Sinks dort werden
+  blockiert (fail closed). E2E `e2e/security.spec.ts` prüft im Browser, dass Event-Handler entfernt, `data:`-Worker,
+  fremde Skripte und zusätzliche Policies (auch ein zweites `dompurify`) blockiert und die Verstöße gemeldet werden
+  (Gegenprobe ohne die Direktiven: Test rot).
 
 ## Weitere Security-Header
 
@@ -45,10 +58,20 @@ report-to csp-endpoint
 Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
 X-Content-Type-Options: nosniff
 Referrer-Policy: strict-origin-when-cross-origin
-Permissions-Policy: geolocation=(self), camera=(), microphone=(), payment=(), usb=()
+Permissions-Policy: geolocation=(self), camera=(), microphone=(), payment=(), usb=(), accelerometer=(), gyroscope=(),
+  magnetometer=(), bluetooth=(), serial=(), hid=(), midi=(), display-capture=(), xr-spatial-tracking=(),
+  publickey-credentials-get=(), browsing-topics=()
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Resource-Policy: same-origin
+Origin-Agent-Cluster: ?1
 ```
+
+- Permissions-Policy: Standort nur für die eigene Origin (nach Knopfdruck); die aufgeführten Funktionen sind gesperrt
+  (vollständige Liste in `apps/server/src/headers.ts`, u. a. auch `fullscreen`, `autoplay`, `storage-access`,
+  `identity-credentials-get`). `clipboard-write` bleibt frei (Link kopieren). Neue Browser-Funktion in der App → hier
+  bewusst freigeben und begründen
+- `Cross-Origin-Embedder-Policy` bewusst (noch) nicht: würde `crossOriginIsolated` aktivieren, bringt ohne
+  `SharedArrayBuffer` keinen Nutzen und kann Safari-Versionen brechen; Entscheidung bei Bedarf per ADR
 
 - HSTS-`preload` erst nach Freigabe durch den Menschen (schwer rückgängig zu machen)
 - Header-Test in E2E: jede Antwort von `/` und `/api/*` muss die Header enthalten
@@ -135,13 +158,38 @@ Regelmäßige Prüfung: `/security-audit` (Agents `vibe-flaw-auditor`, `dependen
 - Zweite und dritte CVE-Quelle: OSV-Scanner und Trivy (Lockfile, Image) in CI; wöchentlich erneut ohne Code-Änderung (`security-scheduled.yml`)
 - Updates per Dependabot für npm, Actions, Basis-Images, compose und alle Prüfwerkzeuge (`scripts/tools/Dockerfile`)
 - `pnpm install` mit `--frozen-lockfile`; Postinstall-Scripts standardmäßig deaktivieren, nur explizit erlaubte Pakete (`onlyBuiltDependencies`)
+- pnpm-Schutz (`pnpm-workspace.yaml`, ADR-015):
+  - `minimumReleaseAge: 4320` – beim Auflösen wird keine Version gewählt, die jünger als 3 Tage ist (gekaperte Pakete
+    werden meist binnen Stunden entfernt). Gilt für `pnpm add`/`update`/Lockfile-Neuauflösung, nicht für
+    `--frozen-lockfile`: Ein außerhalb dieser Konfiguration erzeugtes Lockfile fällt dabei nicht auf (Lockfile-Änderungen
+    brauchen deshalb Code-Owner-Review).
+    Dringender Sicherheitsfix jünger als 3 Tage: einzeln per `minimumReleaseAgeExclude` freigeben (Mensch, mit Begründung im PR)
+  - `trustPolicy: no-downgrade` – Abbruch, wenn eine Version schwächer abgesichert veröffentlicht wurde als frühere (z. B. ohne Provenance)
+  - `blockExoticSubdeps: true` – transitive Abhängigkeiten nur aus der Registry, nie aus Git/Tarball-URLs
+  - `strictDepBuilds: true` – neue Pakete mit Install-Skripten brechen ab statt still übergangen zu werden
 
 ## Repo-Schutz
 
-- Branch-Protection auf `main`: PR-Pflicht, grüne CI, mindestens ein Review (Mensch), kein Force-Push
+- Branch-Protection auf `master`: PR-Pflicht, grüne CI, mindestens ein Review (Mensch), kein Force-Push
 - Signierte Commits empfohlen
+- `.github/CODEOWNERS`: Sicherheitsregeln, Agenten-Rechte (`.claude/`), Lieferkette, Prüfskripte, Scanner-Ausnahmen,
+  Server-Routing/Header/Trusted Types, Ingest, Ablage und `deploy/` brauchen die Review des Maintainers – wirksam erst
+  mit Branch-Schutz „Require review from Code Owners“ (setzt ein Mensch). Solange es nur einen Maintainer gibt, zählt
+  GitHub dessen Freigabe eigener PRs nicht; die Regel wirkt dann gegen fremde und automatisierte PRs (Dependabot,
+  Agenten), eigene PRs gehen per dokumentiertem Admin-Bypass
+- Secret-Scan **vor** dem Commit: `scripts/docker-checks.sh gitleaks` prüft auch den Staging-Bereich (`/verify`), weil die
+  History nie umgeschrieben wird; zusätzlich der Hook `guard-commit.mjs`
 - GitHub Actions: `permissions:` je Workflow minimal (Standard `contents: read`)
 - Keine `pull_request_target`-Workflows mit Checkout von Fremdcode
+
+## Entwicklungsumgebung
+
+- Vite-Dev-/Preview-Server binden nur an `127.0.0.1` (kein `0.0.0.0`), `cors: false`, Host-Prüfung gegen DNS-Rebinding
+  (fremder `Host` → 403), `fs.strict` und `fs.deny` für `.env*`, `.dev.vars`, Schlüssel/Zertifikate, kubeconfig,
+  Terraform-State, `.npmrc` und SSH-Schlüssel (`apps/web/vite.config.ts`). Nie mit `--host` in fremden Netzen starten
+- Lokale Prüfungen laufen in Containern ohne Capabilities, mit `no-new-privileges` und read-only gemountetem Repo
+  (`scripts/docker-checks.sh`); der Docker-Socket wird nie in Container gemountet (Hook `guard-bash.mjs`)
+- Agenten: Rechte und Hooks in `.claude/settings.json`, regelmäßig geprüft vom `ai-permissions-auditor`
 
 ## Meldewege
 
@@ -151,6 +199,16 @@ Regelmäßige Prüfung: `/security-audit` (Agents `vibe-flaw-auditor`, `dependen
 ## Container & Kubernetes
 
 - Image `FROM scratch` mit minimalem Root-FS (nur die von Node geladenen Bibliotheken, bei jedem Build mit Debian-Sicherheitsupdates), ohne Shell und Paketmanager, Basis-Images per Digest gepinnt, Trivy-Scan in CI blockiert ab MEDIUM bei verfügbarem Fix (ADR-011)
+- Node-Laufzeit (ADR-015): Der Server startet mit dem Node-Permission-Model (`--permission`, nur Lesen unter `/app` und
+  `/data`; kein Schreiben, kein `child_process`, keine Worker-Threads, keine Addons/WASI) und
+  `--disallow-code-generation-from-strings` (kein `eval`/`new Function`). Die Flags stehen im Image-`ENTRYPOINT` und
+  zusätzlich explizit im Helm-`command`; `NODE_OPTIONS` ist in `extraEnv` verboten (Schema + Template). Die Probe
+  `scripts/runtime-probe.sh` prüft das am fertigen Image, lokal und in jeder CI. Grenzen: Das Permission-Model ist laut
+  Node-Doku **keine Sandbox** gegen bewusst bösartigen Code (Symlinks werden verfolgt, `vm`-Modul und `import('data:…')`
+  sind von `--disallow-code-generation-from-strings` nicht erfasst); es begrenzt unbeabsichtigte und viele
+  ausgenutzte Zugriffe. Der Ingest läuft ohne `--permission`, weil Node 24 darunter `fsync` sperrt (geprüft:
+  `ERR_ACCESS_DENIED`, absturzsichere Ablage nach ADR-014) – dafür ohne eingehenden Port, im `scratch`-Image ohne
+  Shell/Binaries und ebenfalls ohne `eval`/`new Function`
 - Pods: `runAsNonRoot`, UID 65532, `readOnlyRootFilesystem`, alle Capabilities entfernt, `seccompProfile: RuntimeDefault`, kein ServiceAccount-Token
 - Server mountet das Datenvolume read-only; nur der Ingest schreibt. `FsStorage` schreibt atomar (temporäre Datei mit `O_EXCL`,
   `fsync` von Datei und Verzeichnis, `rename`), öffnet den letzten Pfadteil mit `O_NOFOLLOW`, lehnt Symlinks in Zwischenverzeichnissen

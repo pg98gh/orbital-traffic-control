@@ -32,7 +32,12 @@ export async function openApp(page: Page, path = '/'): Promise<Collected> {
   });
   // Nicht auf 'load' warten: hängt in manchen Engines an nachgeladenen Ressourcen; die App-Bereitschaft prüft die folgende Assertion
   try {
-    await page.goto(path, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    // CI-Runner sind langsamer (2 Worker mit Software-WebGL): Navigation darf einen Großteil des
+    // Test-Budgets (90 s) nutzen. Kein Retry – ein echter Hänger schlägt weiterhin fehl.
+    await page.goto(path, {
+      waitUntil: 'domcontentloaded',
+      timeout: process.env.CI ? 60_000 : 30_000,
+    });
   } catch (err) {
     throw new Error(
       `${(err as Error).message}\nBrowser-Fehler bei der Navigation:\n${[...collected.errors, ...diagnostics].slice(0, 20).join('\n')}`,

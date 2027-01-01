@@ -119,5 +119,10 @@ ENV NODE_ENV=production \
 USER 65532:65532
 WORKDIR /app
 EXPOSE 8080 9090
-ENTRYPOINT ["/usr/local/bin/node"]
+# Standard = Server: Node-Permission-Model (ADR-015), nur Lesen unter /app und /data; kein Schreiben,
+# kein child_process, keine Worker-Threads, keine Addons, kein WASI; dazu kein eval/new Function.
+# Der Ingest startet mit eigenem command ohne --permission (Node 24 sperrt darunter fsync, das die
+# absturzsichere Ablage braucht), aber ebenfalls mit --disallow-code-generation-from-strings.
+ENTRYPOINT ["/usr/local/bin/node", "--permission", "--allow-fs-read=/app", "--allow-fs-read=/data", \
+            "--disallow-code-generation-from-strings"]
 CMD ["/app/server/main.js"]

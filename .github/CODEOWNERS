@@ -1,0 +1,47 @@
+# Sicherheitsrelevante Pfade (ADR-015). Wirksam erst mit Branch-Schutz „Require review from Code Owners“
+# auf master – diese Einstellung setzt ein Mensch (CLAUDE.md: Branch-Schutz nie ohne Bestätigung ändern).
+# Die letzte passende Zeile gewinnt; ohne Treffer gilt keine Pflicht-Review.
+
+# Solo-Maintainer: GitHub zählt die eigene Freigabe nicht. Bis ein zweiter Maintainer dazukommt,
+# blockiert die Regel eigene PRs oder wird per Admin-Bypass übergangen – bewusst und dokumentiert
+# (SECURITY.md, Repo-Schutz).
+
+# Sicherheitsregeln, Agenten-Rechte, Hooks und Skills
+/docs/SECURITY.md                 @pg98gh
+/SECURITY.md                      @pg98gh
+/CLAUDE.md                        @pg98gh
+/.claude/                         @pg98gh
+
+# Lieferkette und Build
+/package.json                     @pg98gh
+/pnpm-lock.yaml                   @pg98gh
+/pnpm-workspace.yaml              @pg98gh
+/.npmrc                           @pg98gh
+/patches/                         @pg98gh
+/.nvmrc                           @pg98gh
+/Dockerfile                       @pg98gh
+/compose.yaml                     @pg98gh
+# Prüf- und Release-Skripte (von CI aufgerufen; ohne Review ließen sie sich entschärfen)
+/scripts/                         @pg98gh
+/scripts/tools/Dockerfile         @pg98gh
+/.github/                         @pg98gh
+
+# Scanner-Ausnahmen (jede Ausnahme lockert eine Prüfung)
+/.trivyignore.yaml                @pg98gh
+/.gitleaks.toml                   @pg98gh
+/.gitleaksignore                  @pg98gh
+/scripts/license-exceptions.json  @pg98gh
+
+# Laufzeit-Sicherheit: Header/CSP, Trusted Types, Eingabeprüfung, SSRF-Schutz, Ablage
+/apps/server/src/headers.ts       @pg98gh
+/apps/server/src/config.ts        @pg98gh
+/apps/server/src/app.ts           @pg98gh
+/apps/server/src/static.ts        @pg98gh
+/apps/web/src/trusted-types.ts    @pg98gh
+/apps/web/vite.config.ts          @pg98gh
+/apps/ingest/src/                 @pg98gh
+/packages/schema/                 @pg98gh
+/e2e/security.spec.ts             @pg98gh
+
+# Infrastruktur
+/deploy/                          @pg98gh

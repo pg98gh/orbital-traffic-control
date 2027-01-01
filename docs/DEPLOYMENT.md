@@ -8,6 +8,7 @@
 | Baustein | Umsetzung |
 |---|---|
 | Container-Image | `ghcr.io/pg98gh/orbital-traffic-control` – `FROM scratch` mit minimalem, bei jedem Build gepatchtem Debian-13-Root-FS (nur glibc/libstdc++/libgcc, ADR-011), non-root (UID 65532), read-only Root-FS, `linux/amd64` + `linux/arm64`, SBOM + Build-Provenance-Attestierung |
+| Node-Laufzeit | Server: Permission-Model (nur Lesen `/app`, `/data`) + keine Codegenerierung, im Image-`ENTRYPOINT`; Ingest/Rollback: eigener `command` ohne `--permission` (wegen `fsync`), ohne Codegenerierung (ADR-015). Eigene Aufrufe des Images für Schreibaufgaben brauchen dasselbe `command` |
 | Web + API | Deployment `<release>-server`, ≥ 2 Replikas, RollingUpdate `maxUnavailable: 0`, PodDisruptionBudget, optional HPA |
 | Ingest | CronJob `<release>-ingest` (`17 */2 * * *`, UTC), `concurrencyPolicy: Forbid`, `backoffLimit: 0`; erster Lauf als Helm-Hook nach `install` |
 | Speicher | PVC `<release>-data` (k3s: `local-path`), bleibt bei `helm uninstall` erhalten |

@@ -103,6 +103,8 @@ containers:
   - name: ingest
     image: {{ include "otc.image" . }}
     imagePullPolicy: {{ .Values.image.pullPolicy }}
+    # Ohne --permission (fsync für die absturzsichere Ablage), aber ohne eval/new Function (ADR-015)
+    command: ["/usr/local/bin/node", "--disallow-code-generation-from-strings"]
     args: ["/app/ingest/cli.js"]
     envFrom:
       - configMapRef:
@@ -114,6 +116,11 @@ containers:
           secretKeyRef:
             name: {{ include "otc.alertSecretName" . }}
             key: {{ .Values.ingest.alertWebhook.existingSecretKey }}
+      {{- end }}
+      {{- range .Values.ingest.extraEnv }}
+      {{- if eq (toString .name) "NODE_OPTIONS" }}
+      {{- fail "NODE_OPTIONS nie über extraEnv setzen (würde die Node-Härtung aufweichen, ADR-015)" }}
+      {{- end }}
       {{- end }}
       {{- with .Values.ingest.extraEnv }}
       {{- toYaml . | nindent 6 }}

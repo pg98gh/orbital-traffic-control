@@ -66,6 +66,8 @@ check_image() {
   step 'Smoke-Test gegen den Container (aus dem Compose-Netz)'
   docker run --rm --network otc_web --cap-drop ALL --security-opt no-new-privileges \
     --entrypoint node otc:fixtures scripts/smoke.mjs http://server:8080
+  step 'Laufzeit-Härtung im Image (Permission-Model): Schreiben, Prozesse, Worker, eval müssen scheitern'
+  "$ROOT/scripts/runtime-probe.sh" "$IMAGE_TAG"
 }
 
 check_trivy() {

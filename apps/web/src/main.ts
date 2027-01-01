@@ -1,3 +1,5 @@
+// Reihenfolge ist sicherheitsrelevant: Trusted-Types-Policy vor jedem anderen Code (ADR-015)
+import './trusted-types.js';
 import './zod-config.js';
 import './styles.css';
 import { App } from './ui/app.js';

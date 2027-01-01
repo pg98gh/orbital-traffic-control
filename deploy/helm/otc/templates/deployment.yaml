@@ -50,6 +50,9 @@ spec:
         - name: server
           image: {{ include "otc.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Explizit wie im Image-ENTRYPOINT (ADR-015): auch ein älteres Image läuft so nicht ungehärtet
+          command: ["/usr/local/bin/node", "--permission", "--allow-fs-read=/app", "--allow-fs-read=/data",
+                    "--disallow-code-generation-from-strings"]
           args: ["/app/server/main.js"]
           envFrom:
             - configMapRef:
@@ -58,6 +61,9 @@ spec:
           {{- fail "server.config.trustProxyHops > 1 nur mit server.originVerify.enabled (sonst X-Forwarded-For fälschbar)" }}
           {{- end }}
           {{- range .Values.server.extraEnv }}
+          {{- if eq (toString .name) "NODE_OPTIONS" }}
+          {{- fail "NODE_OPTIONS nie über extraEnv setzen (würde die Node-Härtung aufweichen, ADR-015)" }}
+          {{- end }}
           {{- if hasPrefix "ORIGIN_VERIFY_TOKEN" (toString .name) }}
           {{- fail "ORIGIN_VERIFY_TOKEN nie über extraEnv setzen, nur über server.originVerify (Secret)" }}
           {{- end }}

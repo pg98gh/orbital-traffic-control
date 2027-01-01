@@ -39,6 +39,8 @@ const CSP_DIRECTIVES = new Set([
   'default-src',
   'script-src',
   'script-src-elem',
+  'require-trusted-types-for',
+  'trusted-types',
   'script-src-attr',
   'style-src',
   'style-src-elem',

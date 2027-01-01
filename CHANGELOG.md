@@ -15,6 +15,15 @@
 - Hinweisbanner konnten geöffnete Panels (z. B. den Schließen-Knopf) verdecken
 
 ### Sicherheit
+- Server läuft mit dem Node-Permission-Model (nur Lesen unter `/app`/`/data`, keine Prozesse/Worker/Addons) und
+  ohne Codegenerierung aus Strings; Ingest ohne `eval`/`new Function` (ADR-015)
+- Trusted Types erzwungen (Default-Policy mit DOMPurify, Skript-URLs nur eigene Origin); E2E-Test prüft die Wirkung
+- Permissions-Policy sperrt alle ungenutzten Gerätefunktionen; `Origin-Agent-Cluster`
+- pnpm: Mindestalter 3 Tage für neue Versionen, Trust-Downgrade-Schutz, keine Git/Tarball-Unterabhängigkeiten,
+  Install-Skripte neuer Pakete brechen ab
+- CODEOWNERS für sicherheitsrelevante Pfade; gitleaks prüft vor dem Commit auch den Staging-Bereich
+- Vite-Dev-/Preview-Server nur lokal, ohne CORS, mit erweiterter Sperrliste für Geheimnis-Dateien
+- CI-Fix: gitleaks-Fund (erfundenes Test-Token) behoben, Firefox-E2E-Navigation in CI mit realistischem Timeout
 - Image-Signatur per cosign (keyless) und Signaturprüfung gegen Workflow, Ref und Commit-SHA in den Deploy-Workflows
   (ADR-014); private Repos nur mit `SIGN_IMAGES=true`, sonst bricht Production ab (`ALLOW_UNSIGNED_DEPLOY` nur bewusst)
 - Ingest-Speicher lehnt Symlinks auch in Zwischenverzeichnissen ab und räumt Temp-Reste abgestürzter Läufe auf

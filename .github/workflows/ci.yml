@@ -163,11 +163,14 @@ jobs:
           node scripts/make-fixtures.mjs --out /tmp/fx --epoch now
           chmod -R a+rX /tmp/fx
           docker run --rm --read-only --cap-drop ALL -v otcdata:/data -v /tmp/fx:/fx:ro \
-            -e SOURCE_FIXTURE_DIR=/fx -e MIN_INTERVAL_MINUTES=0 otc:ci /app/ingest/cli.js
+            -e SOURCE_FIXTURE_DIR=/fx -e MIN_INTERVAL_MINUTES=0 --entrypoint /usr/local/bin/node otc:ci \
+            --disallow-code-generation-from-strings /app/ingest/cli.js
           docker run -d --name srv --read-only --cap-drop ALL -v otcdata:/data:ro -p 8080:8080 otc:ci
           for i in $(seq 1 20); do curl -fsS localhost:8080/api/health && break; sleep 1; done
           curl -fsS localhost:8080/api/health | grep '"status":"ok"'
           curl -fsSI localhost:8080/ | grep -i content-security-policy
+      - name: Laufzeit-Härtung im Image (Node-Permission-Model, ADR-015)
+        run: scripts/runtime-probe.sh otc:ci
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: otc:ci

@@ -43,6 +43,8 @@ services:
 
   ingest:
     <<: [*image, *hardening]
+    # wie im Chart: ohne Permission-Model (fsync), ohne eval/new Function (ADR-015)
+    entrypoint: ['/usr/local/bin/node', '--disallow-code-generation-from-strings']
     command: ['/app/ingest/cli.js']
     environment:
       ENVIRONMENT: local

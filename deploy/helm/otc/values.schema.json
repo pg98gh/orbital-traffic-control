@@ -117,7 +117,7 @@
               "name": {
                 "type": "string",
                 "not": {
-                  "pattern": "^ORIGIN_VERIFY_TOKEN"
+                  "pattern": "^(ORIGIN_VERIFY_TOKEN|NODE_OPTIONS$)"
                 }
               }
             }
