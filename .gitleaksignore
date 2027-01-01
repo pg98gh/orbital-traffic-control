@@ -1,0 +1,6 @@
+# Begründete, einzeln freigegebene gitleaks-Funde (Fingerprint = Commit:Datei:Regel:Zeile).
+# Nur für nachweislich unechte Werte, die schon in der History stehen (History wird nie umgeschrieben).
+# Jeder Eintrag ist in docs/SECURITY.md („Ausnahmen“) dokumentiert.
+#
+# A-12: erfundenes Test-Token des Origin-Schutz-Tests, nie verwendet; seit dem Folgecommit zur Laufzeit erzeugt.
+461f4ca99ece256bff5b7508a2689647acf109c9:apps/server/test/server.test.ts:generic-api-key:483

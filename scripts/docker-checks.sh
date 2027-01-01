@@ -89,6 +89,10 @@ check_trivy() {
 }
 
 check_gitleaks() {
+  # Vor dem Commit: was gestaged ist, landet sonst unwiderruflich in der History (die nie umgeschrieben wird)
+  step 'gitleaks: gestagte Änderungen (vor dem Commit)'
+  "${RUN[@]}" -v "$ROOT:/repo:ro" -w /repo "$GITLEAKS_IMAGE" \
+    git --pre-commit --staged --redact -v --config .gitleaks.toml .
   step 'gitleaks: Secrets in der Git-History'
   "${RUN[@]}" -v "$ROOT:/repo:ro" -w /repo "$GITLEAKS_IMAGE" \
     git --redact -v --config .gitleaks.toml .

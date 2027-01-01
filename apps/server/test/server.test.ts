@@ -480,7 +480,8 @@ describe('Keine versteckten Rechte (Auth-Bypass, Mass Assignment)', () => {
 });
 
 describe('Origin-Schutz hinter einem CDN (ORIGIN_VERIFY_TOKEN)', () => {
-  const token = 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0';
+  // Erkennbar unechter Testwert ohne Entropie (kein Literal, das wie ein Schlüssel aussieht, gitleaks)
+  const token = 'test-origin-token-'.padEnd(40, 'x');
   it('ohne gültigen Header 403, mit Header normal; Token taucht nirgends auf', async () => {
     const c = await start({ ORIGIN_VERIFY_TOKEN: token }, ctx.store);
     try {
