@@ -88,7 +88,8 @@ Jede Stufe ab 2 zeigt ein sichtbares Banner mit dem Datenalter. Daten älter als
 | `/assets/*` (gehashte Dateinamen) | `public, max-age=31536000, immutable` |
 | `/api/snapshot/<hash>` | `public, max-age=31536000, immutable` |
 | `/api/manifest` | `public, max-age=60, stale-while-revalidate=600, stale-if-error=86400` |
-| `/index.html` | `no-cache` (immer revalidieren) |
+| `/index.html` | `no-cache, stale-if-error=86400` (immer revalidieren; bei Ausfall des Ursprungs bis 1 Tag aus dem CDN) |
+| `/sw.js` | `no-cache` (nie veraltet, damit Fixes sofort greifen) |
 | `/api/health` | `no-store` |
 
 Weil Snapshots inhaltsadressiert sind, gibt es nie Cache-Invalidierungsprobleme: neuer Inhalt = neue URL.
@@ -179,3 +180,16 @@ Format: `### ADR-NNN: Titel` · Datum · Kontext · Entscheidung · Konsequenzen
 - **Entscheidung:** Übernommen werden nur Inhalte, die zu CLAUDE.md passen, als deutsche OTC-Fassungen unter `.claude/skills/` (MIT-Hinweise in `THIRD_PARTY_NOTICES.md`, Herkunft mit vollem Commit-SHA in `.claude/skills/upstream.json`): `karpathy-guidelines`; aus superpowers `test-driven-development`, `systematic-debugging`, `verification-before-completion`, `writing-plans`, `receiving-code-review`; `i-have-adhd` nur per ausdrücklichem Aufruf; aus claude-octopus nur zwei Ideen, neu geschrieben: `review-council` (parallele Review durch die eigenen Subagents, ohne Fremdmodelle) und `untrusted-content`. Keine fremden Hooks, Skripte, MCP-Server oder Plugins. `.claude/hooks/test/skills.test.ts` prüft Frontmatter, Herkunft und verbotene Muster; `.claude/skills/**` ist `ask`-geschützt.
 - **Konsequenzen:** Upstream-Verbesserungen kommen nicht automatisch; `pnpm skills:upstream` (auch im wöchentlichen Workflow, nur als Hinweis) zeigt neue Commits, die Übernahme erfolgt von Hand nach `.claude/skills/UPSTREAM.md`. Mehrmodell-Reviews mit externen Anbietern bräuchten eine eigene Entscheidung des Betreibers (Datenabfluss, Kosten, Verträge) und eine Änderung von SECURITY.md.
 
+
+### ADR-014: Signierte Images, absturzsichere Ablage, Brotli, Worker-Pool; CDN und Multi-Node nur vorbereitet
+- **Datum:** 2027-01-01
+- **Kontext:** Nach dem Härtungsdurchgang (ADR-011/012) blieben Lücken bei Lieferkette, Datenintegrität, Effizienz und Redundanz: Der Deploy prüfte nicht, *wer* das Image gebaut hat; `FsStorage.put` konnte bei Stromausfall leere/halbe Dateien hinterlassen und folgte Symlinks; Snapshots wurden nur gzip-komprimiert; die Propagation lief in genau einem Worker; `cities.json` wurde ungeprüft per Cast übernommen; ein einzelner VPS bleibt ein Single Point of Failure.
+- **Entscheidung:**
+  1. **cosign keyless:** `deploy-staging.yml`/`release.yml` signieren den Image-Digest (Sigstore, OIDC-Identität des Workflows) und verifizieren ihn vor `helm upgrade` gegen genau diese Identität samt Commit-SHA (Staging: `refs/heads/master`, Release: der auslösende Tag). Bei privatem Repository nur mit Variable `SIGN_IMAGES=true`, weil der öffentliche Rekor-Log Repo- und Workflow-Namen enthält; ohne Signatur bricht Production ab (Ausnahme nur per `ALLOW_UNSIGNED_DEPLOY=true`). Manuelle Deploys prüft das nicht – eine Admission-Prüfung im Cluster (policy-controller/Kyverno) ist offen.
+  2. **Ablage:** temporäre Datei mit `O_EXCL`, `fsync` von Datei und Verzeichnis, `O_NOFOLLOW` beim Lesen/Anhängen, `list()` ignoriert Symlinks.
+  3. **Brotli:** Server berechnet Brotli (Qualität 11) einmal pro Hash, **nur** für `current`/`previous` des Manifests (kein CPU-DoS über alte Snapshots), liefert es nach RFC-9110-Aushandlung (`q=0` wird respektiert) und streamt die unkomprimierte Variante.
+  4. **Worker-Pool:** 1–4 Worker (Kerne − 1, ≥ 2000 Objekte je Worker), zusammenhängende Shards, keine `SharedArrayBuffer` (bräuchten COOP/COEP).
+  5. **UI:** `app.ts` in `cities.ts` (zod-strikt, ≤ 5000 Einträge, keine Steuerzeichen), `notify.ts`, `icons.ts`, `views/passes.ts`, `views/about.ts` aufgeteilt, ohne Verhaltensänderung.
+  6. **CDN vorbereitet, nicht aktiv:** `deploy/aws/cloudfront.yaml` (Cache-Key ohne Cookies/Query/Header, Cache-Dauer nur vom Ursprung, keine Zugriffslogs), HTML mit `stale-if-error=86400` (nicht `sw.js`). Origin-Schutz per geheimem Header `X-Origin-Verify` (Server prüft in konstanter Zeit, Token nur aus Kubernetes-Secret), damit `X-Forwarded-For` nicht am CDN vorbei gefälscht werden kann; Traefik-Rate-Limit mit `ipStrategy.depth` und `trustedIPs` nur für CloudFront; der Chart verweigert `trustProxyHops > 1`/`ipStrategyDepth > 0` ohne Origin-Schutz. CSP-Reports ohne Viewer-Header. Beispiele: `deploy/helm/values-cdn.example.yaml`, `deploy/aws/traefik-cloudfront.example.yaml`.
+  7. **Multi-Node vorbereitet, nicht aktiv:** `deploy/helm/values-ha.example.yaml` (3 Replikas über Zonen, PDB `minAvailable: 2`, RWX-Volume über EFS).
+- **Konsequenzen:** Ein kompromittiertes GHCR-Token allein reicht nicht mehr, um über die Pipeline ein fremdes Image auszurollen. Aktivierung von CDN, WAF, EFS und zusätzlichen Nodes verursacht Kosten und ändert Production-Ressourcen (DNS, Security Groups): nur nach Freigabe eines Menschen (CLAUDE.md). Trivy 0.76.2 (rendert jetzt auch das Helm-Chart) – neue, begründete Ausnahmen A-8 bis A-10 in SECURITY.md.

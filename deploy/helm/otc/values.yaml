@@ -69,6 +69,15 @@ server:
     accessLog: false
     # Kontaktweg für /.well-known/security.txt
     securityContact: https://github.com/pg98gh/orbital-traffic-control/security/advisories/new
+  # Nur hinter einem CDN (deploy/aws/cloudfront.yaml): Der Server beantwortet dann ausschließlich Anfragen
+  # mit dem geheimen Header X-Origin-Verify. Token nur aus einem vorhandenen Secret (von einem Menschen
+  # angelegt, nie als Klartext in Values). Zusätzlich trustProxyHops auf 2 setzen (CDN + Ingress).
+  originVerify:
+    enabled: false
+    existingSecret: ''
+    existingSecretKey: token
+    # Zweites Token während einer Rotation (Schlüssel darf fehlen)
+    existingSecretKeyNext: token-next
   extraEnv: []
   podDisruptionBudget:
     enabled: true
@@ -123,6 +132,8 @@ ingress:
     enabled: false
     average: 100
     burst: 300
+    # 0 = Remote-Adresse; hinter einem CDN 1 (nur zusammen mit server.originVerify, sonst fälschbar)
+    ipStrategyDepth: 0
 
 # Ingest (CronJob) --------------------------------------------------------------
 ingest:

@@ -13,9 +13,13 @@ async function main(): Promise<number> {
     jsonLogger.log('error', 'ingest.config_invalid', { error: (err as Error).message });
     return 2;
   }
+  const storage = new FsStorage(config.DATA_DIR);
+  // Reste abgestürzter Läufe (concurrencyPolicy: Forbid, Laufzeit ≤ 15 min → 1 h ist sicher)
+  const stale = await storage.removeStaleTemp(3_600_000, Date.now());
+  if (stale > 0) jsonLogger.log('warn', 'ingest.stale_temp_removed', { count: stale });
   const result = await runIngest({
     config,
-    storage: new FsStorage(config.DATA_DIR),
+    storage,
     logger: jsonLogger,
     alert: webhookAlertSink(config.ALERT_WEBHOOK_URL, config.ENVIRONMENT, jsonLogger),
     now: () => Date.now(),

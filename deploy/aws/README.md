@@ -104,3 +104,43 @@ EBS-Snapshots (7 Tage Aufbewahrung).
 - **OS:** `unattended-upgrades` ist aktiv; Kernel-Updates erfordern einen Neustart (geplantes Wartungsfenster).
 - **k3s:** Version in `cloud-init.yaml` pinnen; Upgrade per offizieller k3s-Anleitung, vorher Staging.
 - **App:** Release-Pipeline (`git tag v1.2.3`) → Freigabe im GitHub-Environment `production`.
+
+## 9. CDN (vorbereitet, nicht aktiv)
+
+CloudFront vor der Instanz überbrückt einen Ausfall des VPS für App und Daten bis zu einem Tag (`stale-if-error`) und
+entlastet ihn. **Kostenpflichtig und eine Production-Änderung (DNS, Security Group): nur nach Freigabe eines Menschen.**
+Vorlage: `cloudfront.yaml` (ADR-014). Reihenfolge, damit es zu keinem Zeitpunkt eine ungeschützte Lücke gibt:
+
+1. Ursprungs-Hostnamen (z. B. `origin.otc.example.com`) auf die Elastic IP zeigen lassen und im Ingress zusätzlich eintragen
+   (`ingress.hosts`), damit cert-manager ein Zertifikat ausstellt.
+2. Zufälliges Token erzeugen und als Secret `otc-origin-verify` (Schlüssel `token`) im Namespace `otc` anlegen, ohne dass
+   es in der Shell-History, im Repo oder in einer Datei landet:
+   `openssl rand -base64 48 | tr '+/' '-_' | tr -d '=\n' | kubectl -n otc create secret generic otc-origin-verify --from-file=token=/dev/stdin`
+   (für Schritt 4 einmalig mit `kubectl … get secret` auslesen – Secrets auslesen nur durch einen Menschen).
+3. ACM-Zertifikat für den öffentlichen Namen in **us-east-1** anfordern (DNS-Validierung).
+4. Stack `cloudfront.yaml` mit `OriginDomain`, `Alias`, `AcmCertificateArn`, `OriginVerifyToken` (gleicher Wert) anlegen.
+   Optional `WebAclArn` (AWS WAF, zusätzliche Kosten).
+5. Traefik den CloudFront-Bereichen vertrauen lassen: `traefik-cloudfront.example.yaml` mit den aktuellen Bereichen
+   füllen und als `/var/lib/rancher/k3s/server/manifests/traefik-config.yaml` ablegen. Ohne diesen Schritt teilen sich
+   alle Besucher ein Rate-Limit.
+6. `helm upgrade … -f deploy/helm/values-production.yaml -f deploy/helm/values-cdn.example.yaml` (Origin-Schutz,
+   `trustProxyHops: 2`, Traefik-Limit pro Besucher-IP). Ab jetzt beantwortet der Server nur noch Anfragen mit dem Token.
+   Der Chart bricht ab, wenn `trustProxyHops > 1` oder `ipStrategyDepth > 0` ohne Origin-Schutz gesetzt ist.
+   Prüfen: von einem Anschluss aus schnell viele Anfragen an den nicht gecachten Pfad `/api/health` senden, bis 429 kommt;
+   ein zweiter Anschluss (z. B. Mobilfunk) muss gleichzeitig weiter 200 erhalten.
+7. DNS des öffentlichen Namens auf `DistributionDomain` umstellen (CNAME bzw. Route-53-Alias), Smoke-Test gegen den öffentlichen Namen.
+8. Security Group: Port 443 nur noch aus der AWS-Managed-Prefix-List `com.amazonaws.global.cloudfront.origin-facing`;
+   Port 80 bleibt für die HTTP-01-Challenge offen oder cert-manager wird auf DNS-01 umgestellt.
+
+Token rotieren (ohne 403-Lücke): neuen Wert als Schlüssel `token-next` ins Secret, Server neu starten (beide Tokens gelten),
+dann den Wert in CloudFront tauschen, nach dem Rollout der Distribution `token` durch den neuen Wert ersetzen, `token-next`
+entfernen und den Server erneut neu starten. Hinweis: Das Token steht im Klartext in der Distribution-Konfiguration;
+Leserechte auf CloudFront (`cloudfront:GetDistributionConfig`) entsprechend knapp vergeben.
+Rückbau: DNS zurück auf die Elastic IP, `originVerify.enabled: false`, alte `traefik-config.yaml` wiederherstellen.
+
+## 10. Mehrere Nodes (vorbereitet, nicht aktiv)
+
+`deploy/helm/values-ha.example.yaml` verteilt drei Server-Replikas über Verfügbarkeitszonen (PDB `minAvailable: 2`).
+Voraussetzung: k3s mit ≥ 3 Servern (embedded etcd) in ≥ 2 AZs und der EFS-CSI-Treiber mit StorageClass `efs-sc`
+(Verschlüsselung at rest + in transit). Das bisherige `local-path`-Volume wird nicht migriert: der erste Ingest-Lauf füllt
+das neue Volume (die Daten sind reproduzierbar, Abschnitt 7).

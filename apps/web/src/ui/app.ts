@@ -1,5 +1,5 @@
 import { CATEGORIES, type Category, type Manifest, type SnapshotObject } from '@otc/schema';
-import { compassPoint, type CompassPoint, type OrbitState, type Pass } from '@otc/orbit-core';
+import type { OrbitState, Pass } from '@otc/orbit-core';
 import {
   Catalog,
   CATEGORY_STYLE,
@@ -39,8 +39,12 @@ import { buildUrlState, parseUrlState } from '../lib/url-state.js';
 import { create2D, create3D, probeWebGL } from '../render/load3d.js';
 import type { Renderer } from '../render/types.js';
 import { PassesClient, PropagationClient } from '../workers/client.js';
-import { button, h, setText, show, svg } from './dom.js';
-import { polarPlot } from './polar.js';
+import { CityLoader } from './cities.js';
+import { button, h, setText, show } from './dom.js';
+import { iconSvg, nodes } from './icons.js';
+import { PassNotifier } from './notify.js';
+import { aboutContent, fatalView } from './views/about.js';
+import { countdownText, dirName, passItem } from './views/passes.js';
 import { browserLoaderDeps } from './platform.js';
 
 declare const __APP_VERSION__: string;
@@ -48,13 +52,6 @@ declare const __APP_VERSION__: string;
 const ISS_NORAD = 25544;
 const PASS_HOURS = 48;
 const MANIFEST_RECHECK_MS = 30 * 60_000;
-
-interface City {
-  de: string;
-  en: string;
-  lat: number;
-  lon: number;
-}
 
 type PanelId = 'detail' | 'passes' | 'filters' | 'settings';
 
@@ -79,7 +76,7 @@ export class App {
   private passes: Pass[] | null = null;
   private passTarget: number | null = null;
   private passError = false;
-  private notifyTimers = new Map<number, number>();
+  private readonly notifier = new PassNotifier(() => this.t('app.title'));
   private tier: QualityTier = 'high';
   private readonly governor = new FpsGovernor();
   private tickTimer: number | null = null;
@@ -88,7 +85,7 @@ export class App {
   private listQuery = '';
   private view: 'globe' | 'list' = 'globe';
   private readonly openPanels = new Set<PanelId>();
-  private cities: City[] | null = null;
+  private readonly cityLoader = new CityLoader((url) => fetch(url));
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   private readonly loaderDeps: LoaderDeps = browserLoaderDeps();
   private readonly initialUrl = parseUrlState(window.location.search);
@@ -168,7 +165,14 @@ export class App {
       this.showFatal(err instanceof LoadError ? err.attempts : [String(err)]);
       return;
     }
-    await this.applySnapshot(this.data);
+    try {
+      await this.applySnapshot(this.data);
+    } catch (err) {
+      // z. B. Worker konnte nicht starten: sichtbarer Hinweis statt endloser Ladeanzeige
+      show(this.loading, false);
+      this.showFatal([err instanceof Error ? err.message : String(err)]);
+      return;
+    }
     show(this.loading, false);
   }
 
@@ -1248,7 +1252,7 @@ export class App {
   }
 
   private dirName(az: number): string {
-    return this.t(`dir.${compassPoint(az) satisfies CompassPoint}` as MessageKey);
+    return dirName((k, p) => this.t(k, p), az);
   }
 
   private renderPasses(): void {
@@ -1267,14 +1271,13 @@ export class App {
       placeholder: this.t('passes.cityPlaceholder'),
     });
     const cityList = h('datalist', { id: 'city-list' });
-    void this.loadCities().then((cities) => {
+    void this.cityLoader.load().then((cities) => {
       cityList.replaceChildren(
         ...cities.map((c) => h('option', { value: this.fmt.lang === 'de' ? c.de : c.en })),
       );
     });
     cityInput.addEventListener('change', () => {
-      const v = cityInput.value.trim().toLowerCase();
-      const c = this.cities?.find((x) => x.de.toLowerCase() === v || x.en.toLowerCase() === v);
+      const c = this.cityLoader.find(cityInput.value);
       if (c)
         this.setObserver({
           name: this.fmt.lang === 'de' ? c.de : c.en,
@@ -1322,7 +1325,14 @@ export class App {
           : h(
               'ol',
               { class: 'pass-list' },
-              ...shown.map((pass, i) => this.passItem(pass, i, name)),
+              ...shown.map((pass, i) =>
+                passItem(pass, i, {
+                  t: (k, p) => this.t(k, p),
+                  fmt: this.fmt,
+                  notifyActive: this.notifier.isScheduled(pass.aosMs),
+                  onNotify: (btn) => void this.scheduleNotification(pass, name, btn),
+                }),
+              ),
             );
     }
 
@@ -1358,71 +1368,20 @@ export class App {
     this.renderPassCountdowns();
   }
 
-  private passItem(pass: Pass, i: number, name: string): HTMLElement {
-    const f = this.fmt;
-    const details = h('details', { class: 'pass-details' }, h('summary', {}, this.t('passes.sky')));
-    details.addEventListener('toggle', () => {
-      if (details.open && !details.querySelector('svg')) {
-        details.appendChild(
-          polarPlot(
-            pass,
-            { N: 'N', E: this.fmt.lang === 'de' ? 'O' : 'E', S: 'S', W: 'W' },
-            this.t('passes.sky'),
-          ),
-        );
-      }
-    });
-    const notifyBtn = button(
-      this.notifyTimers.has(pass.aosMs) ? this.t('passes.notifyOn') : this.t('passes.notify'),
-      { class: 'btn subtle' },
-      () => void this.scheduleNotification(pass, name, notifyBtn),
-    );
-    return h(
-      'li',
-      { class: `pass ${pass.visible ? 'is-visible' : ''}`, 'data-pass': i },
-      h(
-        'div',
-        { class: 'pass-head' },
-        h('strong', {}, f.weekdayTime(pass.aosMs)),
-        h('span', { class: 'countdown', 'data-aos': pass.aosMs, 'data-los': pass.losMs }),
-        h(
-          'span',
-          { class: `tag ${pass.visible ? 'tag-visible' : ''}` },
-          pass.visible ? this.t('passes.visible') : this.t('passes.notVisible'),
-        ),
-      ),
-      h(
-        'p',
-        {},
-        this.t('passes.maxEl', {
-          el: f.number(pass.maxElevationDeg),
-          dir: this.dirName(pass.tcaAzimuthDeg),
-        }),
-      ),
-      h(
-        'p',
-        { class: 'small' },
-        `${this.t('passes.from', { dir: this.dirName(pass.aosAzimuthDeg) })} · ${this.t('passes.to', { dir: this.dirName(pass.losAzimuthDeg) })} · ${this.t('passes.duration', { duration: f.duration(pass.losMs - pass.aosMs) })}`,
-      ),
-      details,
-      notifyBtn,
-    );
-  }
-
   private renderPassCountdowns(): void {
     const p = this.panels.get('passes');
     if (!p || p.hidden) return;
     const now = Date.now();
     p.querySelectorAll<HTMLElement>('.countdown').forEach((el) => {
-      const aos = Number(el.dataset.aos);
-      const los = Number(el.dataset.los);
       setText(
         el,
-        now >= aos && now <= los
-          ? this.t('passes.inProgress')
-          : now < aos
-            ? this.t('passes.in', { countdown: this.fmt.duration(aos - now) })
-            : '',
+        countdownText(
+          now,
+          Number(el.dataset.aos),
+          Number(el.dataset.los),
+          (k, params) => this.t(k, params),
+          (ms) => this.fmt.duration(ms),
+        ),
       );
     });
   }
@@ -1462,136 +1421,48 @@ export class App {
     void this.computePasses();
   }
 
-  private async loadCities(): Promise<City[]> {
-    if (this.cities) return this.cities;
-    const res = await fetch('/data/cities.json');
-    if (!res.ok) throw new Error(`cities.json: HTTP ${res.status}`);
-    this.cities = (await res.json()) as City[];
-    return this.cities;
-  }
-
   private async scheduleNotification(
     pass: Pass,
     name: string,
     btn: HTMLButtonElement,
   ): Promise<void> {
-    const isIos =
-      /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    const standalone = window.matchMedia('(display-mode: standalone)').matches;
-    if (!('Notification' in window)) {
-      setText(
-        btn,
-        isIos && !standalone ? this.t('passes.notifyIos') : this.t('passes.notifyDenied'),
-      );
-      return;
-    }
-    const perm =
-      Notification.permission === 'default'
-        ? await Notification.requestPermission()
-        : Notification.permission;
-    if (perm !== 'granted') {
-      setText(btn, this.t('passes.notifyDenied'));
-      return;
-    }
-    const delay = pass.aosMs - 5 * 60_000 - Date.now();
     const text = this.t('passes.notifyText', {
       name,
       el: this.fmt.number(pass.maxElevationDeg),
       dir: this.dirName(pass.tcaAzimuthDeg),
     });
-    const fire = async () => {
-      this.notifyTimers.delete(pass.aosMs);
-      const reg = await navigator.serviceWorker?.getRegistration().catch(() => undefined);
-      if (reg)
-        await reg.showNotification(this.t('app.title'), { body: text, tag: `pass-${pass.aosMs}` });
-      else new Notification(this.t('app.title'), { body: text });
-    };
-    if (delay <= 0) void fire();
-    else
-      this.notifyTimers.set(
-        pass.aosMs,
-        window.setTimeout(() => void fire(), delay),
-      );
-    setText(btn, this.t('passes.notifyOn'));
+    const result = await this.notifier.schedule(pass.aosMs, text);
+    setText(
+      btn,
+      result === 'scheduled'
+        ? this.t('passes.notifyOn')
+        : result === 'unsupported-ios'
+          ? this.t('passes.notifyIos')
+          : this.t('passes.notifyDenied'),
+    );
   }
 
   // ---------- Über ----------
 
   private renderAbout(): void {
-    const link = (href: string, text: string) =>
-      h('a', { href, rel: 'noopener noreferrer', target: '_blank' }, text);
-    const close = button(this.t('about.close'), { class: 'btn' }, () => this.aboutDialog.close());
     this.aboutDialog.replaceChildren(
-      h('h2', { id: 'about-title' }, this.t('about.title')),
-      h('p', {}, this.t('about.text')),
-      h('h3', {}, this.t('about.sources')),
-      h(
-        'ul',
-        {},
-        h('li', {}, link('https://celestrak.org/', this.t('about.celestrak'))),
-        h('li', {}, link('https://www.naturalearthdata.com/', this.t('about.naturalEarth'))),
-        h('li', {}, link('https://github.com/CesiumGS/cesium', this.t('about.cesium'))),
-        h(
-          'li',
-          {},
-          link('https://github.com/shashwatak/satellite-js', this.t('about.satellitejs')),
-        ),
-        h('li', {}, h('a', { href: '/licenses.txt' }, 'Third-party licenses')),
+      ...aboutContent(
+        (k, p) => this.t(k, p),
+        __APP_VERSION__,
+        () => this.aboutDialog.close(),
       ),
-      h('p', {}, this.t('about.privacy')),
-      h('p', {}, h('a', { href: '/legal/' }, this.t('about.legal'))),
-      h('p', { class: 'small' }, this.t('about.version', { version: __APP_VERSION__ })),
-      close,
     );
   }
 
   private showFatal(attempts: string[]): void {
-    const retry = button(this.t('error.retry'), { class: 'btn primary' }, () => {
-      fatal.remove();
-      void this.load();
-    });
-    const fatal = h(
-      'div',
-      { class: 'fatal', role: 'alert', 'data-testid': 'fatal' },
-      h('h2', {}, this.t('error.title')),
-      h('p', {}, this.t('error.body')),
-      retry,
-      h(
-        'details',
-        {},
-        h('summary', {}, 'Details'),
-        h('ul', {}, ...attempts.map((a) => h('li', {}, a))),
-      ),
+    const fatal = fatalView(
+      (k, p) => this.t(k, p),
+      attempts,
+      () => void this.load(),
     );
     this.root.appendChild(fatal);
-    retry.focus();
+    fatal.querySelector<HTMLButtonElement>('button')?.focus();
   }
-}
-
-const ICONS: Record<string, string> = {
-  passes: 'M12 3a9 9 0 1 0 9 9M12 7v5l3 2M17 3l4 4',
-  filter: 'M3 5h18l-7 8v6l-4 2v-8z',
-  list: 'M4 6h16M4 12h16M4 18h16',
-  globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
-  settings:
-    'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19 12l2-1-1-3-2 .5-1.5-1.5.5-2-3-1-1 2h-2l-1-2-3 1 .5 2L6 8.5 4 8l-1 3 2 1v2l-2 1 1 3 2-.5 1.5 1.5-.5 2 3 1 1-2h2l1 2 3-1-.5-2 1.5-1.5 2 .5 1-3-2-1z',
-  info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7v.5',
-  close: 'M6 6l12 12M18 6L6 18',
-  play: 'M8 5l11 7-11 7z',
-  pause: 'M8 5v14M16 5v14',
-};
-
-function nodes(...items: (Node | null)[]): Node[] {
-  return items.filter((x): x is Node => x !== null);
-}
-
-function iconSvg(name: string): SVGElement {
-  return svg(
-    'svg',
-    { viewBox: '0 0 24 24', class: 'icon', 'aria-hidden': 'true', focusable: 'false' },
-    svg('path', { d: ICONS[name] ?? '' }),
-  );
 }
 
 export type { Category };

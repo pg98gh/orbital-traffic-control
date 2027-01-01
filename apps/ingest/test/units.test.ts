@@ -1,4 +1,14 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -53,6 +63,68 @@ describe('Speicher', () => {
     expect(readdirSync(join(dir, 'snapshots')).some((n) => n.includes('.tmp-'))).toBe(false);
     await s.delete('snapshots/abc.json.gz');
     expect(await s.get('snapshots/abc.json.gz')).toBeNull();
+  });
+
+  it('FsStorage: folgt keinen symbolischen Links (Lesen, Anhängen) und ersetzt sie beim Schreiben', async () => {
+    const s = new FsStorage(dir);
+    const outside = mkdtempSync(join(tmpdir(), 'otc-outside-'));
+    writeFileSync(join(outside, 'secret.txt'), 'geheim');
+    mkdirSync(join(dir, 'links'), { recursive: true });
+    symlinkSync(join(outside, 'secret.txt'), join(dir, 'links', 'manifest.json'));
+    symlinkSync(join(outside, 'secret.txt'), join(dir, 'links', 'log.jsonl'));
+    await expect(s.get('links/manifest.json')).rejects.toThrow();
+    await expect(s.append('links/log.jsonl', 'x')).rejects.toThrow();
+    await s.put('links/manifest.json', '{"neu":true}');
+    expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('geheim');
+    expect(lstatSync(join(dir, 'links', 'manifest.json')).isSymbolicLink()).toBe(false);
+    expect((await s.list('links/')).map((f) => f.key)).toEqual(['links/manifest.json']);
+    rmSync(outside, { recursive: true, force: true });
+  });
+
+  it('FsStorage: Verzeichnisse im Pfad dürfen keine symbolischen Links sein', async () => {
+    const s = new FsStorage(dir);
+    const outside = mkdtempSync(join(tmpdir(), 'otc-outside-'));
+    writeFileSync(join(outside, 'manifest.json'), 'geheim');
+    symlinkSync(outside, join(dir, 'umweg'));
+    await expect(s.get('umweg/manifest.json')).rejects.toThrow(/Link/);
+    await expect(s.put('umweg/neu.json', '{}')).rejects.toThrow(/Link/);
+    await expect(s.append('umweg/log.jsonl', 'x')).rejects.toThrow(/Link/);
+    await expect(s.list('umweg/')).rejects.toThrow(/Link/);
+    await expect(s.delete('umweg/manifest.json')).rejects.toThrow(/Link/);
+    expect(readdirSync(outside)).toEqual(['manifest.json']);
+    expect(readFileSync(join(outside, 'manifest.json'), 'utf8')).toBe('geheim');
+    rmSync(outside, { recursive: true, force: true });
+  });
+
+  it('FsStorage: räumt verwaiste Temp-Dateien nach einem Absturz auf (nur alte, nur reguläre Dateien)', async () => {
+    const s = new FsStorage(dir);
+    mkdirSync(join(dir, 'aufr', 'snapshots'), { recursive: true });
+    const old = join(dir, 'aufr', 'snapshots', 'x.json.gz.tmp-0123456789ab');
+    const fresh = join(dir, 'aufr', 'snapshots', 'y.json.gz.tmp-ba9876543210');
+    const keep = join(dir, 'aufr', 'snapshots', 'z.json.gz');
+    for (const f of [old, fresh, keep]) writeFileSync(f, 'x');
+    const past = new Date(Date.now() - 2 * 3_600_000);
+    utimesSync(old, past, past);
+    utimesSync(keep, past, past);
+    expect(await s.removeStaleTemp(3_600_000, Date.now())).toBe(1);
+    expect(readdirSync(join(dir, 'aufr', 'snapshots')).sort()).toEqual([
+      'y.json.gz.tmp-ba9876543210',
+      'z.json.gz',
+    ]);
+  });
+
+  it('FsStorage: lässt bei Fehlern keine Temp-Datei zurück', async () => {
+    const s = new FsStorage(dir);
+    mkdirSync(join(dir, 'kaputt', 'manifest.json'), { recursive: true }); // Ziel ist ein Verzeichnis
+    await expect(s.put('kaputt/manifest.json', '{}')).rejects.toThrow();
+    expect(readdirSync(join(dir, 'kaputt')).filter((n) => n.includes('.tmp-'))).toEqual([]);
+  });
+
+  it('FsStorage: synchronisiert Datei und Verzeichnis vor bzw. nach dem Umbenennen', async () => {
+    const calls: string[] = [];
+    const s = new FsStorage(dir, { onSync: (what) => calls.push(what) });
+    await s.put('sync/manifest.json', '{}');
+    expect(calls).toEqual(['file', 'dir']);
   });
 
   it('verhindert Pfad-Traversal und ungültige Schlüssel', async () => {

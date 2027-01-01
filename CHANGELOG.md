@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Geändert
+- Propagation verteilt auf 1–4 Web Worker (je nach Kernen und Objektzahl), ohne `SharedArrayBuffer`
+- Snapshots zusätzlich Brotli-komprimiert (kleiner als gzip); unkomprimierte Antwort wird gestreamt
+- `apps/web/src/ui/app.ts` in kleinere Module aufgeteilt (Städte, Erinnerungen, Icons, Überflug- und Info-Ansicht)
+- HTML mit `stale-if-error=86400`; CDN (CloudFront) und Mehr-Node-Betrieb vorbereitet, nicht aktiviert
+
 ### Behoben
 - Qualitätssteuerung maß die Render-Häufigkeit statt der Renderdauer und stufte im requestRenderMode
   auch schnelle Geräte herab; jetzt Renderdauer-basiert, Software-WebGL startet in „Niedrig“
@@ -9,6 +15,17 @@
 - Hinweisbanner konnten geöffnete Panels (z. B. den Schließen-Knopf) verdecken
 
 ### Sicherheit
+- Image-Signatur per cosign (keyless) und Signaturprüfung gegen Workflow, Ref und Commit-SHA in den Deploy-Workflows
+  (ADR-014); private Repos nur mit `SIGN_IMAGES=true`, sonst bricht Production ab (`ALLOW_UNSIGNED_DEPLOY` nur bewusst)
+- Ingest-Speicher lehnt Symlinks auch in Zwischenverzeichnissen ab und räumt Temp-Reste abgestürzter Läufe auf
+- Worker-Absturz beim Start zeigt einen Fehlerhinweis statt endloser Ladeanzeige; offene Anfragen hängen nicht mehr
+- Ingest-Ablage absturzsicher und symlink-fest (`O_EXCL`, `fsync` von Datei und Verzeichnis, `O_NOFOLLOW`)
+- `cities.json` wird im Browser strikt validiert statt ungeprüft übernommen
+- Brotli nur für aktuelle/vorherige Snapshots (kein CPU-DoS), RFC-9110-konforme `Accept-Encoding`-Aushandlung
+- Optionaler Origin-Schutz hinter einem CDN (`X-Origin-Verify`, konstante Laufzeit, Rotation mit zweitem Token);
+  Traefik-Rate-Limit pro Besucher-IP hinter CDN; Chart lehnt unsichere Proxy-Einstellungen ab
+- Brotli-Cache unabhängig vom Snapshot-Cache (kein wiederholtes Komprimieren durch Abruf alter Snapshots)
+- Trivy 0.76.2 lokal und in CI (prüft jetzt auch das gerenderte Helm-Chart), Ausnahmen A-8 bis A-10 begründet
 - Node 24.24.0 (Sicherheitsrelease vom 2026-12-07); Basis-Images neu gepinnt
 - `cross-spawn` 7.1.2 (CVE-2026-137197, -137198, -137199), `dompurify` 3.5.2 (CVE-2026-140391, -144292),
   `minimatch` 11.0.28 (CVE-2026-141514) per eng gefasster `pnpm.overrides`; ESLint 10.17.0, typescript-eslint 8.77.0, Vitest 5.1.2

@@ -54,9 +54,33 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "otc.fullname" . }}-server
-          {{- with .Values.server.extraEnv }}
+          {{- if and (gt (int .Values.server.config.trustProxyHops) 1) (not .Values.server.originVerify.enabled) }}
+          {{- fail "server.config.trustProxyHops > 1 nur mit server.originVerify.enabled (sonst X-Forwarded-For fälschbar)" }}
+          {{- end }}
+          {{- range .Values.server.extraEnv }}
+          {{- if hasPrefix "ORIGIN_VERIFY_TOKEN" (toString .name) }}
+          {{- fail "ORIGIN_VERIFY_TOKEN nie über extraEnv setzen, nur über server.originVerify (Secret)" }}
+          {{- end }}
+          {{- end }}
+          {{- if or .Values.server.originVerify.enabled .Values.server.extraEnv }}
           env:
+            {{- if .Values.server.originVerify.enabled }}
+            - name: ORIGIN_VERIFY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "server.originVerify.existingSecret ist Pflicht" .Values.server.originVerify.existingSecret }}
+                  key: {{ .Values.server.originVerify.existingSecretKey }}
+            # Nur während einer Rotation im Secret vorhanden (optional)
+            - name: ORIGIN_VERIFY_TOKEN_NEXT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.server.originVerify.existingSecret }}
+                  key: {{ .Values.server.originVerify.existingSecretKeyNext }}
+                  optional: true
+            {{- end }}
+            {{- with .Values.server.extraEnv }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
           ports:
             - name: http

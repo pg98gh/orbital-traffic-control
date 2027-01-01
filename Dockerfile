@@ -72,8 +72,8 @@ RUN --mount=type=secret,id=extra_ca,required=false \
       sed -i 's#http://#https://#g' /etc/apt/sources.list.d/debian.sources; \
       if [ -f /run/secrets/extra_ca ]; then mkdir -p /etc/ssl/certs; cp /run/secrets/extra_ca /etc/ssl/certs/ca-certificates.crt; fi; \
     fi; \
-    strict=""; if [ "$APT_STRICT" = true ]; then strict="-o APT::Update::Error-Mode=any"; fi; \
-    apt-get update $strict; \
+    strict=(); if [ "$APT_STRICT" = true ]; then strict=(-o APT::Update::Error-Mode=any); fi; \
+    apt-get update "${strict[@]}"; \
     DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends upgrade; \
     DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends install libc6 libstdc++6 libgcc-s1; \
     rm -rf /var/lib/apt/lists/* /etc/ssl/certs/ca-certificates.crt

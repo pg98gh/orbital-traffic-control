@@ -1,0 +1,18 @@
+# Beispiel: Betrieb hinter CloudFront (deploy/aws/cloudfront.yaml, ADR-014). NICHT aktiv.
+# Zusätzlich zu values-production.yaml verwenden, erst nachdem ein Mensch
+# die Schritte in deploy/aws/README.md, Abschnitt 9 ausgeführt hat (Secret otc-origin-verify ohne Shell-History,
+# CloudFront-Stack, Traefik trustedIPs, Security Group auf die CloudFront-Prefix-List).
+server:
+  config:
+    # CloudFront + Traefik vor dem Pod
+    trustProxyHops: 2
+  originVerify:
+    enabled: true
+    existingSecret: otc-origin-verify
+    existingSecretKey: token
+
+ingress:
+  traefikRateLimit:
+    enabled: true
+    # X-Forwarded-For-Eintrag von CloudFront = Besucher-IP
+    ipStrategyDepth: 1

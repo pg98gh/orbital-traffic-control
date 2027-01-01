@@ -107,11 +107,34 @@ check_osv() {
 check_helm() {
   step 'Helm: lint (strict)'
   local chart=deploy/helm/otc
-  local -a variants=('' "-f $chart/ci/full-values.yaml" '-f deploy/helm/values-production.yaml' '-f deploy/helm/values-staging.yaml')
+  local -a variants=('' "-f $chart/ci/full-values.yaml" '-f deploy/helm/values-production.yaml' '-f deploy/helm/values-staging.yaml'
+    '-f deploy/helm/values-production.yaml -f deploy/helm/values-cdn.example.yaml'
+    '-f deploy/helm/values-production.yaml -f deploy/helm/values-ha.example.yaml')
   for v in "${variants[@]}"; do
     # shellcheck disable=SC2086 # Werte-Datei bewusst als zwei Wörter
     "${RUN[@]}" -e HOME=/tmp -v "$ROOT:/repo:ro" -w /repo "$HELM_IMAGE" lint "$chart" --strict $v
   done
+  step 'Helm: unsichere Kombinationen müssen abgelehnt werden'
+  local -a bad=('--set server.config.trustProxyHops=2'
+    '--set ingress.traefikRateLimit.enabled=true --set ingress.traefikRateLimit.ipStrategyDepth=1'
+    '--set server.extraEnv[0].name=ORIGIN_VERIFY_TOKEN --set server.extraEnv[0].value=x')
+  for v in "${bad[@]}"; do
+    # shellcheck disable=SC2086 # Argumente bewusst als mehrere Wörter
+    if "${RUN[@]}" -e HOME=/tmp -v "$ROOT:/repo:ro" -w /repo "$HELM_IMAGE" template otc "$chart" $v >/dev/null 2>&1; then
+      echo "FEHLER: Chart akzeptiert unsichere Werte: $v" >&2
+      return 1
+    fi
+  done
+  step 'Helm: ConfigMaps ohne Zugangsdaten (Begründung für Trivy-Ausnahme A-9)'
+  local cms
+  cms="$("${RUN[@]}" -e HOME=/tmp -v "$ROOT:/repo:ro" -w /repo "$HELM_IMAGE" template otc "$chart" \
+    -f "$chart/ci/full-values.yaml" --show-only templates/configmap.yaml)"
+  # *_ALLOWED_HOSTS sind Host-Allowlists (SSRF-Schutz), keine Zugangsdaten
+  if grep -Ei '^ +[a-z0-9_]*(token|secret|passw|apikey|api_key|private|credential|webhook)[a-z0-9_]*:' <<<"$cms" |
+    grep -Evq '^ +[A-Z0-9_]+_ALLOWED_HOSTS:'; then
+    echo 'FEHLER: ConfigMap enthält einen Schlüssel, der nach Zugangsdaten aussieht – gehört in ein Secret' >&2
+    return 1
+  fi
   step "Helm: template | kubeconform (Kubernetes $K8S_VERSION)"
   for v in "${variants[@]}"; do
     # shellcheck disable=SC2086

@@ -1,6 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { CACHE } from './headers.js';
+import { negotiateEncoding } from './encoding.js';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -35,7 +36,8 @@ export interface StaticFile {
 export function cacheControlFor(urlPath: string): string {
   if (urlPath.startsWith('/assets/')) return CACHE.immutable; // gehashte Dateinamen
   if (urlPath.startsWith('/cesium/')) return CACHE.immutable; // versionierter Pfad
-  if (urlPath === '/' || urlPath.endsWith('.html') || urlPath === '/sw.js') return CACHE.noCache;
+  if (urlPath === '/sw.js') return CACHE.noCache;
+  if (urlPath === '/' || urlPath.endsWith('.html')) return CACHE.html;
   if (urlPath.startsWith('/fallback/')) return CACHE.short;
   return CACHE.day;
 }
@@ -71,8 +73,9 @@ export class StaticFiles {
   }
 
   async get(urlPath: string, acceptEncoding: string): Promise<StaticFile | null> {
-    const wantsBr = /\bbr\b/.test(acceptEncoding);
-    const wantsGzip = /\bgzip\b/.test(acceptEncoding);
+    // RFC-konform (q=0 schließt aus); br nur, wenn lieber als gzip oder gleich gern
+    const wantsBr = negotiateEncoding(acceptEncoding, ['br', 'gzip']) === 'br';
+    const wantsGzip = negotiateEncoding(acceptEncoding, ['gzip']) === 'gzip';
     const key = `${urlPath}|${wantsBr ? 'br' : wantsGzip ? 'gz' : 'id'}`;
     const hit = this.cacheInMemory ? this.cache.get(key) : undefined;
     if (hit) return hit;

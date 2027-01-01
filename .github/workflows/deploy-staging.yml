@@ -58,6 +58,18 @@ jobs:
           subject-name: ghcr.io/${{ github.repository }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
+      - if: ${{ !github.event.repository.private || vars.SIGN_IMAGES == 'true' }}
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+      # Keyless (Sigstore/Fulcio über GitHub-OIDC): kein Schlüssel-Secret. Der Eintrag im öffentlichen
+      # Transparenz-Log nennt Repo und Workflow – bei privaten Repos deshalb nur mit SIGN_IMAGES=true (SECURITY.md).
+      - name: Image signieren (cosign keyless)
+        if: ${{ !github.event.repository.private || vars.SIGN_IMAGES == 'true' }}
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
 
   # Hinweis statt Fehler, solange Staging nicht eingerichtet ist (deploy/aws/README.md, Abschnitt 5)
   not-configured:
@@ -73,6 +85,9 @@ jobs:
     if: vars.STAGING_HOST != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
     environment:
       name: staging
       url: ${{ vars.STAGING_URL }}
@@ -80,6 +95,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - if: ${{ !github.event.repository.private || vars.SIGN_IMAGES == 'true' }}
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+      - if: ${{ !github.event.repository.private || vars.SIGN_IMAGES == 'true' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Hinweis ohne Signatur
+        if: ${{ github.event.repository.private && vars.SIGN_IMAGES != 'true' }}
+        run: echo "::warning::Staging-Deploy ohne Signaturprüfung (privates Repo, SIGN_IMAGES nicht gesetzt)"
+      - name: Signatur prüfen (nur Images, die dieser Workflow gebaut hat)
+        if: ${{ !github.event.repository.private || vars.SIGN_IMAGES == 'true' }}
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+          REPO: ${{ github.repository }}
+        run: |
+          cosign verify "$IMAGE@$DIGEST" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/$REPO/.github/workflows/deploy-staging.yml@refs/heads/master" \
+            --certificate-github-workflow-sha "$GITHUB_SHA" \
+            --output text
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.3.1

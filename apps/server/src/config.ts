@@ -17,6 +17,10 @@ function isHttpsOrigin(o: string): boolean {
   }
 }
 
+const originToken = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{32,256}$/, 'Origin-Token: 32–256 Zeichen aus A–Z, a–z, 0–9, _ und -');
+
 const EnvSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   METRICS_PORT: z.coerce.number().int().min(1).max(65535).default(9090),
@@ -42,6 +46,14 @@ const EnvSchema = z.object({
   /** Anzahl vertrauenswürdiger Proxys vor dem Server (Ingress), für die Client-IP im Rate-Limiter. */
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
   RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(0).default(600),
+  /**
+   * Nur hinter einem CDN: geheimer Wert, den das CDN als Header `X-Origin-Verify` mitschickt.
+   * Ist er gesetzt, beantwortet der Server nur Anfragen mit diesem Header (403 sonst), damit niemand
+   * das CDN umgehen und `X-Forwarded-For` fälschen kann. Kommt aus einem Kubernetes-Secret.
+   */
+  ORIGIN_VERIFY_TOKEN: originToken.optional(),
+  /** Nur während einer Rotation: zweites gültiges Token (deploy/aws/README.md, Abschnitt 9). */
+  ORIGIN_VERIFY_TOKEN_NEXT: originToken.optional(),
   CSP_REPORT_ONLY: bool.default(false),
   HSTS_PRELOAD: bool.default(false),
   /**
@@ -65,7 +77,7 @@ const EnvSchema = z.object({
 export type ServerConfig = z.infer<typeof EnvSchema>;
 
 export function loadServerConfig(env: Record<string, string | undefined>): ServerConfig {
-  return EnvSchema.parse(
-    Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined && v !== '')),
-  );
+  return EnvSchema.refine((c) => !c.ORIGIN_VERIFY_TOKEN_NEXT || c.ORIGIN_VERIFY_TOKEN, {
+    message: 'ORIGIN_VERIFY_TOKEN_NEXT nur zusammen mit ORIGIN_VERIFY_TOKEN',
+  }).parse(Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined && v !== '')));
 }

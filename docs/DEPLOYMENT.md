@@ -23,8 +23,11 @@
 - **Zero-Downtime-Rollouts:** neue Pods müssen `readyz` bestehen, bevor alte entfernt werden; `helm upgrade --atomic` rollt bei Fehlschlag automatisch zurück.
 
 **Restrisiko (ehrlich):** Ein einzelner VPS ist ein Single Point of Failure (Hardware, AZ, Kernel-Update-Neustart).
-Stufe 2 (nur nach ADR + Freigabe): CDN (z. B. CloudFront) vor der Instanz – liefert gecachte Assets/Snapshots bei
-Ausfall des Ursprungs weiter (`stale-if-error`) – und/oder ein zweiter Node mit RWX-Speicher (EFS).
+Stufe 2 ist vorbereitet, aber **nicht aktiv** (ADR-014; Kosten und Production-Änderungen: nur nach Freigabe eines Menschen):
+
+- **CDN:** `deploy/aws/cloudfront.yaml` + `deploy/helm/values-cdn.example.yaml`. Liefert App, Assets, Manifest und Snapshots
+  bei Ausfall des Ursprungs bis zu einem Tag aus dem Cache (`stale-if-error`). Aktivierung: [`deploy/aws/README.md`](../deploy/aws/README.md#9-cdn-vorbereitet-nicht-aktiv).
+- **Mehrere Nodes:** `deploy/helm/values-ha.example.yaml` (≥ 3 k3s-Server in ≥ 2 AZs, EFS als RWX-Speicher).
 
 ## Umgebungen
 
@@ -83,8 +86,9 @@ Alle Werkzeuge laufen in per Digest gepinnten Containern (ohne Capabilities, `no
 
 ### `deploy-staging.yml` (Push auf `master`)
 1. `ci.yml`
-2. Multi-Arch-Image `sha-<commit>` nach GHCR, SBOM + Provenance
-3. `helm upgrade --install --atomic` in `otc-staging` mit Image-**Digest**
+2. Multi-Arch-Image `sha-<commit>` nach GHCR, SBOM + Provenance, Signatur per `cosign sign` (keyless)
+3. Deploy-Job prüft die Signatur (`cosign verify`, Identität = dieser Workflow auf `master`), dann
+   `helm upgrade --install --atomic` in `otc-staging` mit Image-**Digest**
 4. Smoke-Test (`scripts/smoke.mjs`): `/`, `/api/health`, `/api/manifest`, Snapshot-Hash, Security-Header
 
 ### `release.yml` (Tag `v*`)
@@ -92,11 +96,15 @@ Alle Werkzeuge laufen in per Digest gepinnten Containern (ohne Capabilities, `no
 2. Fallback-Snapshot aus dem aktuellen Production-Manifest einbetten (ADR-008)
 3. Image `vX.Y.Z` + Helm-Chart (OCI, `ghcr.io/pg98gh/charts/otc`)
 4. Environment `production` mit **Required Reviewers** (Mensch gibt frei)
-5. `helm upgrade --install --atomic` mit Image-Digest, danach Smoke-Test; schlägt er fehl: `helm rollback` + Pipeline rot
+5. `cosign verify` (Identität = `release.yml` auf einem Tag `vX.Y.Z`), dann `helm upgrade --install --atomic` mit Image-Digest, danach Smoke-Test; schlägt er fehl: `helm rollback` + Pipeline rot
 6. GitHub Release mit generierten Release-Notes
 
 Benötigte Einstellungen (vom Menschen): Environments `staging`/`production` mit Secret `KUBECONFIG_B64` (ServiceAccount aus
 `deploy/aws/deployer-rbac.yaml`, nur ein Namespace) und Variablen `STAGING_URL`, `STAGING_HOST`, `PRODUCTION_URL`, `PRODUCTION_HOST`.
+Image-Signatur: bei öffentlichem Repository immer; bei privatem nur mit Repository-Variable `SIGN_IMAGES=true`
+(der öffentliche Sigstore-Log Rekor enthält Repo- und Workflow-Namen). Ohne Signatur gibt Staging eine Warnung aus,
+**Production bricht ab** – außer ein Mensch setzt bewusst `ALLOW_UNSIGNED_DEPLOY=true`. Geprüft wird exakt
+`release.yml@refs/tags/<Tag>` bzw. `deploy-staging.yml@refs/heads/master` samt Commit-SHA des Laufs.
 `STAGING_HOST` muss als **Repository**-Variable gesetzt sein (die Job-Bedingung kann Environment-Variablen nicht lesen); solange sie fehlt, baut `deploy-staging.yml` nur das Image und überspringt das Deployment mit einem Hinweis.
 
 ## Regeln für sichere Releases

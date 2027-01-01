@@ -72,6 +72,14 @@ Cross-Origin-Resource-Policy: same-origin
 - CORS: nur eigene Origins bzw. explizit konfigurierte `https://`-Origins; keine Wildcard, kein `null`, keine Credentials
 - Rate Limiting auf `/api/*` pro IP: Traefik-Middleware am Ingress plus Token-Bucket im Server (nur im Arbeitsspeicher, IPs werden nie geloggt)
 - Fehlerantworten ohne Stacktraces oder interne Pfade
+- Komprimierung: Brotli wird nur für `current`/`previous` des Manifests berechnet (einmal pro Hash, im Speicher), nie
+  für beliebige ältere Snapshots (CPU-DoS); `Accept-Encoding` nach RFC 9110, `q=0` wird respektiert, Header > 1 KiB → identity
+- Hinter einem CDN (optional, ADR-014): `ORIGIN_VERIFY_TOKEN` (+ während einer Rotation `ORIGIN_VERIFY_TOKEN_NEXT`) aus
+  Kubernetes-Secret, nie über `extraEnv` (Schema + Chart lehnen das ab); ohne passenden Header `X-Origin-Verify` → 403 für alle
+  Pfade. Vergleich über SHA-256 + `timingSafeEqual`; Token erscheint nie in Antworten, Logs oder Metriken (Test). Erst damit ist
+  `trustProxyHops: 2` bzw. Traefik `ipStrategy.depth` sicher; der Chart bricht ohne Origin-Schutz ab. Traefik muss den
+  CloudFront-Bereichen vertrauen (`deploy/aws/traefik-cloudfront.example.yaml`), sonst teilen sich alle ein Limit. CSP-Reports
+  gehen über CloudFront nur mit `Content-Type` an den Ursprung (keine Viewer-IP-/Geo-Header)
 - Der Ingest läuft als eigener Job ohne HTTP-Schnittstelle und ist von außen nicht auslösbar
 
 ## Ausgehende Anfragen (SSRF-Schutz)
@@ -104,7 +112,7 @@ Regelmäßige Prüfung: `/security-audit` (Agents `vibe-flaw-auditor`, `dependen
 | Mass Assignment | Eingaben nur über zod-Schemas mit expliziten Feldern | zod, Tests |
 | Unverifizierte Webhooks | keine eingehenden Webhooks; ausgehender Webhook SSRF-geprüft | `urlguard`-Tests |
 | Öffentliche Buckets | kein Objektspeicher; PVC im Namespace, keine Dotfiles/Maps ausgeliefert | Test „.env wird nicht ausgeliefert“ |
-| Eingabevalidierung | Hash-Regex, Längen-/Größen-/Typ-Limits, zod für Env und Quelldaten | Server-/Ingest-Tests |
+| Eingabevalidierung | Hash-Regex, Längen-/Größen-/Typ-Limits, zod für Env und Quelldaten; im Browser auch eigene Dateien (`cities.json`: zod-strikt, ≤ 5000 Einträge, keine Steuer-/Formatzeichen inkl. Bidi) | Server-/Ingest-Tests |
 | Upload-Validierung | keine Uploads | jeder neue Body-Endpunkt ist „kritisch“ bis begrenzt + getestet |
 | Zu weite KI-Rechte | Agents nur lesend; `deny`/`ask`-Regeln in `.claude/settings.json`, zusätzlich Hooks `.claude/hooks/guard-bash.mjs` (Production, Secrets, Force-Push auch hinter Wrappern) und `guard-commit.mjs` (Secret-Scan vor Commit) | Agent `ai-permissions-auditor`, `.claude/hooks/test/` |
 | Privilege Escalation | UID 65532, keine Capabilities, PSA `restricted`; Deployer-RBAC ohne direktes Pod-Anlegen und ohne exec (Pods nur indirekt über die Chart-Workloads, Restrisiko siehe A-7) | Trivy-Misconfig-Scan, kubeconform |
@@ -144,7 +152,16 @@ Regelmäßige Prüfung: `/security-audit` (Agents `vibe-flaw-auditor`, `dependen
 
 - Image `FROM scratch` mit minimalem Root-FS (nur die von Node geladenen Bibliotheken, bei jedem Build mit Debian-Sicherheitsupdates), ohne Shell und Paketmanager, Basis-Images per Digest gepinnt, Trivy-Scan in CI blockiert ab MEDIUM bei verfügbarem Fix (ADR-011)
 - Pods: `runAsNonRoot`, UID 65532, `readOnlyRootFilesystem`, alle Capabilities entfernt, `seccompProfile: RuntimeDefault`, kein ServiceAccount-Token
-- Server mountet das Datenvolume read-only; nur der Ingest schreibt
+- Server mountet das Datenvolume read-only; nur der Ingest schreibt. `FsStorage` schreibt atomar (temporäre Datei mit `O_EXCL`,
+  `fsync` von Datei und Verzeichnis, `rename`), öffnet den letzten Pfadteil mit `O_NOFOLLOW`, lehnt Symlinks in Zwischenverzeichnissen
+  ab (`lstat` je Pfadteil; Restrisiko TOCTOU nur mit Schreibzugriff auf das Volume), listet keine Symlinks und räumt verwaiste
+  Temp-Dateien abgestürzter Läufe (> 1 h) beim Ingest-Start auf
+- Lieferkette: Image-Digest wird in CI per cosign keyless signiert; die Deploy-Workflows (`deploy-staging.yml`, `release.yml`)
+  verifizieren ihn vor `helm upgrade` gegen exakt die erwartete Identität (Workflow-Datei + Ref + Commit-SHA, ADR-014).
+  **Grenzen:** Das schützt vor vertauschten/ersetzten Digests im Pipeline-Ablauf, nicht vor manuellen `helm upgrade` oder einem
+  gestohlenen Deployer-Token (A-7) – dafür bräuchte es eine Admission-Prüfung im Cluster (sigstore policy-controller oder
+  Kyverno `verifyImages`, offen). Privates Repository: Signatur nur mit `SIGN_IMAGES=true` (öffentlicher Rekor-Log); ohne
+  Signatur bricht der Production-Deploy ab, außer ein Mensch setzt bewusst `ALLOW_UNSIGNED_DEPLOY=true`
 - NetworkPolicies: default deny; Server nur vom Ingress-Controller (Metriken nur aus dem Monitoring-Namespace), kein Egress;
   Ingest nur DNS + HTTPS ins Internet, private Netze und der Cloud-Metadatendienst (169.254.0.0/16) sind gesperrt
 - Lokal (`compose.yaml`) dieselbe Härtung: read-only, `cap_drop: ALL`, `no-new-privileges`, UID 65532, Ressourcenlimits, `/tmp` mit `noexec,nosuid,nodev`, Ports nur auf 127.0.0.1, Fixtures/Ingest ohne Netzwerk. Ausnahme ist der Dienst `e2e` (Profil `e2e`, nur Tests). Er braucht ein beschreibbares FS und Netz für `pnpm install`, läuft aber ohne Capabilities, mit eigenem IPC-Namespace und Limits, und lokale `.env*`-Dateien werden nicht hineinkopiert
@@ -162,4 +179,8 @@ _(Jede Abweichung von dieser Datei hier mit Datum, Grund, Umfang und Freigabe ei
 | A-4 | 2026-11-10 | Patch an `@cesium/engine` (ADR-006) | Entfernt Inline-Styles/`<style>`-Injektion und den mitgelieferten Ion-Token, damit die CSP **ohne** `'unsafe-inline'` gilt. gitleaks-Allowlist nur für genau diesen öffentlichen Token in genau dieser Patch-Datei (`.gitleaks.toml`) | ausstehend (Mensch) |
 | A-6 | 2026-11-10 | CSP ohne `upgrade-insecure-requests` **nur** im lokalen E2E-Server (`CSP_UPGRADE_INSECURE_REQUESTS=false`) | Tests laufen über http://127.0.0.1; WebKit stuft sonst auch Loopback-Requests auf https hoch. Standard und alle Kubernetes-Umgebungen: an (Unit-Test prüft das) | – |
 | A-7 | 2026-12-27 | Trivy-Misconfig-Ausnahmen KSV-0048/0049/0056/0113 für `deploy/aws/deployer-rbac.yaml` (`.trivyignore.yaml`) | Der CI-Deployer muss die Objekte des Helm-Charts anlegen/ändern/löschen, Helm speichert Release-Daten als Secrets. Begrenzt auf Namespace `otc`, Pods/Logs/Events/ReplicaSets nur lesend, kein exec/escalate/bind/impersonate, PSA `restricted`, kurzlebige Tokens. **Restrisiko:** Wer das Deployer-Token stiehlt, kann über Deployments/Jobs Pods mit beliebigem Image starten, die Secrets des Namespace (z. B. `otc-alert`) mounten, NetworkPolicies löschen und Secrets lesen. PSA begrenzt nur Privilegien, nicht Datenzugriff. Mittelfristig: `HELM_DRIVER=configmap` und `secrets` aus der Role entfernen. Ausnahmen gelten nur für diese Datei; CVEs werden nie ausgenommen | ausstehend (Mensch) |
+| A-8 | 2027-01-01 | CloudFront-Vorlage ohne WAF (AWS-0011) und ohne Zugriffslogs (AWS-0010) | WAF ist kostenpflichtig (Entscheidung des Betreibers, Parameter `WebAclArn` vorhanden); Logs enthielten Besucher-IPs. Schutz ohne WAF: Rate-Limits in Traefik und Server, Origin-Schutz (`X-Origin-Verify`), nur lesende API ohne dynamische Eingaben | ausstehend (Mensch) |
+| A-9 | 2027-01-01 | Trivy KSV-01010 für `templates/configmap.yaml` | Fehlalarm der Namensheuristik (`PORT`, `FETCH_TIMEOUT_MS`, …). ConfigMaps enthalten nur Zahlen/Flags/URLs ohne Zugangsdaten; Secrets nur per `secretKeyRef`. Ersatzprüfung: `scripts/docker-checks.sh helm` bricht ab, sobald eine ConfigMap einen Schlüssel wie `*TOKEN*`, `*SECRET*`, `*WEBHOOK*` enthält (außer `*_ALLOWED_HOSTS`) | ausstehend (Mensch) |
+| A-10 | 2027-01-01 | Trivy KSV-0125 („untrusted registry“) für Deployment/CronJob | Eigene Registry `ghcr.io`, Image per Digest gepinnt, `cosign verify` in den Deploy-Workflows (ADR-014). Nicht abgedeckt: manuelle Deploys (siehe „Container & Kubernetes“, Grenzen) | ausstehend (Mensch) |
+| A-11 | 2027-01-01 | Trivy KSV-0037 für `deploy/aws/traefik-cloudfront.example.yaml` | k3s wertet die `HelmChartConfig` seines mitgelieferten Traefik nur im Namespace `kube-system` aus (wie die bestehende Konfiguration in `cloud-init.yaml`). Datei ist nur ein Beispiel, nicht aktiv | – |
 | A-5 | 2026-11-10 | Lizenzen `(MIT AND Zlib)` (pako) und `0BSD` (tslib) | Transitive Abhängigkeiten von CesiumJS; beide permissiv. Liste: `scripts/license-exceptions.json` (CI warnt, bis `approvedBy` gesetzt ist) | ausstehend (Mensch) |

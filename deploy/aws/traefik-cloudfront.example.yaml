@@ -1,0 +1,32 @@
+# Beispiel, NICHT aktiv (ADR-014): Ersetzt /var/lib/rancher/k3s/server/manifests/traefik-config.yaml, wenn
+# CloudFront vor der Instanz steht. Ohne trustedIPs verwirft Traefik das X-Forwarded-For von CloudFront:
+# Dann teilen sich alle Besucher ein Rate-Limit (Traefik) bzw. einen Bucket (Server) → 429 für alle.
+#
+# trustedIPs NUR mit den CloudFront-Ursprungsbereichen füllen (nie 0.0.0.0/0), z. B. erzeugt aus
+# https://ip-ranges.amazonaws.com/ip-ranges.json, Service "CLOUDFRONT_ORIGIN_FACING":
+#   jq -r '.prefixes[] | select(.service=="CLOUDFRONT_ORIGIN_FACING") | .ip_prefix' ip-ranges.json
+# Die Liste ändert sich selten; bei Änderung (SNS-Thema "AmazonIpSpaceChanged") neu erzeugen.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ports:
+      web:
+        redirections:
+          entryPoint:
+            to: websecure
+            scheme: https
+            permanent: true
+      websecure:
+        forwardedHeaders:
+          trustedIPs:
+            - 192.0.2.0/24 # Platzhalter (TEST-NET-1): durch die CloudFront-Bereiche ersetzen
+    service:
+      spec:
+        externalTrafficPolicy: Local
+    logs:
+      access:
+        enabled: false

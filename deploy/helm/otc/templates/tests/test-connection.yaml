@@ -23,15 +23,25 @@ spec:
       resources:
         limits: { memory: 128Mi }
         requests: { cpu: 10m, memory: 64Mi }
+      {{- if .Values.server.originVerify.enabled }}
+      env:
+        - name: ORIGIN_VERIFY_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.server.originVerify.existingSecret }}
+              key: {{ .Values.server.originVerify.existingSecretKey }}
+      {{- end }}
       args:
         - --input-type=module
         - -e
         - |
           const base = 'http://{{ include "otc.fullname" . }}:{{ .Values.service.port }}';
-          const res = await fetch(base + '/api/health');
+          const token = process.env.ORIGIN_VERIFY_TOKEN;
+          const headers = token ? { 'x-origin-verify': token } : {};
+          const res = await fetch(base + '/api/health', { headers });
           const body = await res.json();
           if (!['ok', 'degraded', 'down'].includes(body.status)) throw new Error('health: ' + JSON.stringify(body));
-          const page = await fetch(base + '/');
+          const page = await fetch(base + '/', { headers });
           for (const h of ['content-security-policy', 'strict-transport-security', 'x-content-type-options']) {
             if (!page.headers.get(h)) throw new Error('Header fehlt: ' + h);
           }

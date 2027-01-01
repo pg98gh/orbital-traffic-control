@@ -1,9 +1,12 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { gunzip } from 'node:zlib';
-import { promisify } from 'node:util';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { createGunzip } from 'node:zlib';
 import { HASH_PATTERN } from '@otc/schema';
 import type { ServerConfig } from './config.js';
 import type { DataStore } from './data.js';
+import { negotiateEncoding } from './encoding.js';
 import { CACHE, applyHeaders, securityHeaders } from './headers.js';
 import type { Metrics } from './metrics.js';
 import { RateLimiter, clientKey } from './ratelimit.js';
@@ -31,7 +34,6 @@ const CSP_REPORT_TYPES = new Set([
   'application/json',
 ]);
 const SNAPSHOT_ROUTE = /^\/api\/snapshot\/([^/]+)$/;
-const gunzipAsync = promisify(gunzip);
 /** Feste Liste, damit Angreifer keine beliebigen Metrik-Labels erzeugen können */
 const CSP_DIRECTIVES = new Set([
   'default-src',
@@ -98,6 +100,19 @@ export function createApp(deps: AppDeps) {
   const baseHeaders = securityHeaders(config);
   const allowedOrigins = new Set(config.ALLOWED_ORIGINS);
   let cspLogBudget = { windowStart: 0, count: 0 };
+  // Vergleich über SHA-256 in konstanter Zeit (gleiche Länge, kein Timing-Leck über die Tokenlänge)
+  const digest = (v: string) => createHash('sha256').update(v).digest();
+  const originTokens = [config.ORIGIN_VERIFY_TOKEN, config.ORIGIN_VERIFY_TOKEN_NEXT]
+    .filter((t): t is string => !!t)
+    .map(digest);
+  const originOk = (req: IncomingMessage): boolean => {
+    if (originTokens.length === 0) return true;
+    const got = req.headers['x-origin-verify'];
+    if (typeof got !== 'string') return false;
+    const d = digest(got);
+    // beide Vergleiche immer ausführen (kein Timing-Unterschied, welches Token passt)
+    return originTokens.map((t) => timingSafeEqual(d, t)).includes(true);
+  };
 
   async function handleApi(
     req: IncomingMessage,
@@ -212,14 +227,27 @@ export function createApp(deps: AppDeps) {
         sendError(res, 404, 'Snapshot nicht gefunden', head);
         return { status: 404, route: '/api/snapshot/:hash' };
       }
-      const gzipOk = /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''));
-      const body = gzipOk ? bytes : await gunzipAsync(bytes);
+      const br = data.brotliIfReady(hash);
+      const encoding = negotiateEncoding(
+        req.headers['accept-encoding'],
+        br ? ['br', 'gzip'] : ['gzip'],
+      );
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      if (gzipOk) res.setHeader('Content-Encoding', 'gzip');
-      res.setHeader('Content-Length', body.length);
       res.setHeader('Cache-Control', CACHE.immutable);
       res.setHeader('ETag', etag);
+      if (encoding === 'identity') {
+        // Selten (Clients ohne gzip): gestreamt entpacken statt den ganzen JSON-Text im Speicher zu halten
+        if (head) {
+          res.end();
+        } else {
+          await pipeline(Readable.from([bytes]), createGunzip(), res);
+        }
+        return { status: 200, route: '/api/snapshot/:hash' };
+      }
+      const body = encoding === 'br' ? br! : bytes;
+      res.setHeader('Content-Encoding', encoding);
+      res.setHeader('Content-Length', body.length);
       res.end(head ? undefined : body);
       return { status: 200, route: '/api/snapshot/:hash' };
     }
@@ -266,7 +294,7 @@ export function createApp(deps: AppDeps) {
     }
     res.setHeader('Vary', 'Accept-Encoding');
     res.setHeader('ETag', file.etag);
-    res.setHeader('Cache-Control', target === '/index.html' ? CACHE.noCache : file.cacheControl);
+    res.setHeader('Cache-Control', target === '/index.html' ? CACHE.html : file.cacheControl);
     if (req.headers['if-none-match'] === file.etag) {
       res.statusCode = 304;
       res.end();
@@ -287,6 +315,12 @@ export function createApp(deps: AppDeps) {
     if ((req.url ?? '').length > MAX_URL_LENGTH) {
       sendError(res, 414, 'URL zu lang');
       metrics.observeRequest('invalid', req.method ?? 'GET', 414, 0);
+      return;
+    }
+    if (!originOk(req)) {
+      req.resume();
+      sendError(res, 403, 'Verboten');
+      metrics.observeRequest('origin', req.method ?? 'GET', 403, 0);
       return;
     }
     try {

@@ -48,6 +48,9 @@ export function applyHeaders(res: ServerResponse, headers: Record<string, string
 export const CACHE = {
   immutable: 'public, max-age=31536000, immutable',
   manifest: 'public, max-age=60, stale-while-revalidate=600, stale-if-error=86400',
+  // HTML: immer revalidieren; nur wenn der Ursprung ausfällt, darf ein Cache (CDN) bis 1 Tag die alte Version liefern
+  html: 'no-cache, stale-if-error=86400',
+  // Service Worker: nie veraltet aus einem Cache, damit ein Sicherheitsfix/Notabschaltung sofort greift
   noCache: 'no-cache',
   noStore: 'no-store',
   short: 'public, max-age=3600',

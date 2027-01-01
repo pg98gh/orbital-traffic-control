@@ -90,10 +90,22 @@ an den Webhook; die übrigen Alarme kommen aus Prometheus/Alertmanager bzw. dem 
 4. Neues Token mit minimalem Scope anlegen, in GitHub Environment hinterlegen
 5. Ursache beheben (wie wurde es geleakt?), Postmortem schreiben
 
+**`cosign verify` schlägt im Deploy fehl:** nicht umgehen (keine Prüfung deaktivieren, kein Deploy per Hand mit diesem Digest).
+Der Digest stammt dann nicht aus dem erwarteten Workflow/Branch/Tag oder wurde in GHCR ersetzt. Wie bei einem geleakten
+Token vorgehen (GHCR-Zugriffe und Paket-Versionen prüfen), sauberes Image aus bekanntem Commit neu bauen lassen.
+
+**Kompromittierter oder fehlerhafter Frontend-Build, CDN aktiv:** *nicht* den Ursprung abschalten – HTML hat
+`stale-if-error=86400`, CloudFront würde die alte `index.html` dann bis zu einen Tag weiter ausliefern. Stattdessen
+sauberen Build ausrollen (`otc-ops.sh` Rollback) und danach eine CloudFront-Invalidation für `/*` anstoßen (Mensch).
+`sw.js` ist nie veraltet gecacht, der Service Worker holt sich die neue Version sofort.
+
+**Origin-Token (`X-Origin-Verify`, nur mit CDN) geleakt:** neuen Wert in CloudFront und Secret `otc-origin-verify` setzen,
+Server neu starten (deploy/aws/README.md, Abschnitt 9). Bis dahin kann das CDN umgangen, aber nichts verändert werden (API nur lesend).
+
 ### RB-5: Kosten- oder Lastspitze
 1. Cache-Hit-Rate prüfen. Ist `/api/manifest` oder ein Snapshot versehentlich nicht cachebar?
 2. Rate-Limit prüfen und ggf. verschärfen (`ingress.traefikRateLimit`, `server.config.rateLimitPerMinute`), `otc_rate_limited_total` beobachten
-3. Auffällige Anfragemuster (Bots) per Security Group/AWS WAF (mit CloudFront) drosseln; bei anhaltender Last CDN-Stufe 2 (ADR-004)
+3. Auffällige Anfragemuster (Bots) per Security Group/AWS WAF (mit CloudFront) drosseln; bei anhaltender Last die vorbereitete CDN-Stufe aktivieren (ADR-014, Freigabe durch einen Menschen)
 
 ## Wartungskalender
 

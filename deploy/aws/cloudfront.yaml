@@ -1,0 +1,125 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  OTC - CloudFront vor dem k3s-VPS (ADR-014). Liefert App und Snapshots bei einem Ausfall der Instanz
+  aus dem Cache weiter (stale-if-error). NICHT automatisch ausgerollt: Anlegen, Kosten und DNS-Umstellung
+  entscheidet ein Mensch (deploy/aws/README.md, Abschnitt "CDN").
+
+Parameters:
+  OriginDomain:
+    Type: String
+    Description: DNS-Name der Instanz mit gültigem TLS-Zertifikat (z. B. origin.otc.example.com), muss im Ingress stehen
+    AllowedPattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
+  Alias:
+    Type: String
+    Description: Öffentlicher Hostname (z. B. otc.example.com)
+    AllowedPattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
+  AcmCertificateArn:
+    Type: String
+    Description: ACM-Zertifikat für den Alias in us-east-1
+    AllowedPattern: '^arn:aws:acm:us-east-1:[0-9]{12}:certificate/[0-9a-f-]{36}$'
+  OriginVerifyToken:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+    MaxLength: 256
+    AllowedPattern: '^[A-Za-z0-9_-]+$'
+    Description: Derselbe Wert wie im Kubernetes-Secret otc-origin-verify (Helm server.originVerify)
+  PriceClass:
+    Type: String
+    Default: PriceClass_100
+    AllowedValues: [PriceClass_100, PriceClass_200, PriceClass_All]
+  WebAclArn:
+    Type: String
+    Default: ''
+    Description: Optional (kostenpflichtig) - ARN einer AWS-WAF-Web-ACL (Scope CLOUDFRONT)
+
+Conditions:
+  HasWaf: !Not [!Equals [!Ref WebAclArn, '']]
+
+Resources:
+  # Cache-Dauer bestimmt ausschließlich der Origin (Cache-Control): Snapshots/Assets 1 Jahr immutable,
+  # Manifest 60 s + stale-if-error 1 Tag, HTML no-cache, Health no-store. Kein Cookie/Query/Header im
+  # Cache-Key: der Server wertet sie ohnehin nicht aus (SECURITY.md, "Keine versteckten Rechte").
+  CachePolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name: !Sub '${AWS::StackName}-origin-controlled'
+        MinTTL: 0
+        DefaultTTL: 0
+        MaxTTL: 31536000
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingGzip: true
+          EnableAcceptEncodingBrotli: true
+          CookiesConfig: { CookieBehavior: none }
+          HeadersConfig: { HeaderBehavior: none }
+          QueryStringsConfig: { QueryStringBehavior: none }
+
+  # CSP-Reports: nur Content-Type an den Ursprung (415-Prüfung). Bewusst NICHT AllViewer…: das würde
+  # CloudFront-Viewer-Address/-City/-Latitude/-Longitude, User-Agent und Referer weiterreichen
+  # (personenbezogene Daten, SECURITY.md A-1).
+  CspReportOriginRequestPolicy:
+    Type: AWS::CloudFront::OriginRequestPolicy
+    Properties:
+      OriginRequestPolicyConfig:
+        Name: !Sub '${AWS::StackName}-csp-report'
+        CookiesConfig: { CookieBehavior: none }
+        QueryStringsConfig: { QueryStringBehavior: none }
+        HeadersConfig:
+          HeaderBehavior: whitelist
+          Headers: [Content-Type]
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: OTC
+        Aliases: [!Ref Alias]
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: !Ref PriceClass
+        WebACLId: !If [HasWaf, !Ref WebAclArn, !Ref 'AWS::NoValue']
+        ViewerCertificate:
+          AcmCertificateArn: !Ref AcmCertificateArn
+          MinimumProtocolVersion: TLSv1.2_2021
+          SslSupportMethod: sni-only
+        # Keine Zugriffslogs: sie enthielten Besucher-IPs (SECURITY.md: keine personenbezogenen Daten)
+        Origins:
+          - Id: k3s
+            DomainName: !Ref OriginDomain
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              HTTPSPort: 443
+              OriginSSLProtocols: [TLSv1.2]
+              OriginReadTimeout: 30
+              OriginKeepaliveTimeout: 5
+            OriginCustomHeaders:
+              - HeaderName: X-Origin-Verify
+                HeaderValue: !Ref OriginVerifyToken
+            OriginShield:
+              Enabled: false
+        DefaultCacheBehavior:
+          TargetOriginId: k3s
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          CachePolicyId: !Ref CachePolicy
+        CacheBehaviors:
+          # Einziger schreibender Endpunkt: nie cachen, Content-Type weiterreichen (415-Prüfung im Server)
+          - PathPattern: /api/csp-report
+            TargetOriginId: k3s
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            CachedMethods: [GET, HEAD]
+            Compress: false
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # Managed-CachingDisabled
+            OriginRequestPolicyId: !Ref CspReportOriginRequestPolicy
+
+Outputs:
+  DistributionDomain:
+    Description: CNAME-Ziel für den Alias (DNS-Umstellung durch einen Menschen)
+    Value: !GetAtt Distribution.DomainName
+  DistributionId:
+    Value: !Ref Distribution

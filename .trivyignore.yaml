@@ -17,6 +17,30 @@ misconfigurations:
   - id: KSV-0113
     paths: ['deploy/aws/deployer-rbac.yaml']
     statement: 'A-7: Helm speichert Release-Daten als Secrets (Standard-Treiber)'
+  # A-8: AWS WAF ist kostenpflichtig (Entscheidung des Betreibers, CLAUDE.md). Die Vorlage hat den
+  # Parameter WebAclArn; ohne WAF greifen Rate-Limits (Traefik + Server), Origin-Schutz und die
+  # ausschließlich lesende API ohne dynamische Eingaben.
+  - id: AWS-0011
+    paths: ['deploy/aws/cloudfront.yaml']
+    statement: 'A-8: WAF optional und kostenpflichtig, Parameter WebAclArn vorhanden'
+  # A-8: Zugriffslogs enthielten Besucher-IPs (SECURITY.md: keine personenbezogenen Daten)
+  - id: AWS-0010
+    paths: ['deploy/aws/cloudfront.yaml']
+    statement: 'A-8: keine CDN-Zugriffslogs, weil sie IP-Adressen enthalten'
+  # A-9: Heuristik hält PORT/TIMEOUT/LIMIT-Namen für Zugangsdaten; die ConfigMaps enthalten nur
+  # Zahlen/Flags/URLs, Secrets kommen ausschließlich per secretKeyRef (Prüfung in
+  # scripts/docker-checks.sh helm: kein Schlüssel wie *TOKEN*/*SECRET*/*WEBHOOK* in ConfigMaps)
+  - id: KSV-01010
+    paths: ['deploy/helm/otc/templates/configmap.yaml']
+    statement: 'A-9: Fehlalarm, ConfigMaps ohne Secrets'
+  # A-10: Eigene Registry ghcr.io; Image per Digest gepinnt, CI-Deploys prüfen die cosign-Signatur
+  - id: KSV-0125
+    paths: ['deploy/helm/otc/templates/deployment.yaml', 'deploy/helm/otc/templates/cronjob.yaml']
+    statement: 'A-10: ghcr.io, Digest-Pin, cosign verify in den Deploy-Workflows'
+  # A-11: k3s liest die HelmChartConfig seines mitgelieferten Traefik nur aus kube-system
+  - id: KSV-0037
+    paths: ['deploy/aws/traefik-cloudfront.example.yaml']
+    statement: 'A-11: k3s-Traefik-Konfiguration muss in kube-system liegen'
 secrets:
   # A-4: Der Patch ENTFERNT den mitgelieferten Cesium-Ion-Evaluierungstoken (Zeile mit „-“).
   - id: jwt-token
